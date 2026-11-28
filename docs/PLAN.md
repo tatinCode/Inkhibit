@@ -78,8 +78,9 @@ an image, refreshes the panel once, and puts it to sleep. Phase 1 is complete.
 | --- | --- |
 | 1. Serve the gallery (`inkhibit-server`) | Done. All tests pass on the development machine and the Pi, and the gallery opens from other devices on the network. |
 | 2. Persistent album storage and add/list/remove API (`web-album`) | Implemented; storage and HTTP tests pass on PC and Pi. |
-| 3. Timed album rotation | Next: configurable elapsed interval, 30 minutes or longer. |
-| 4. Browser album controls, status, authentication, systemd service | Planned. |
+| 3. Timed album rotation (`timed-rotation`) | Implemented; tests pass on PC and Pi. Upload-to-panel and single-image restart verified on the panel; a two-image timed advance is deferred until browser integration. |
+| 4. Browser gallery connected to the album API | Next: upload, list, delete, error display, an image-serving route, and a Host check that allows the Pi's LAN hostname. |
+| 5. Rotation controls, status, authentication, systemd service | Planned. |
 
 The main workflow is an album stored on the Pi that rotates without a browser
 remaining open, not a one-off `POST /api/display` action. An optional "Show now"
@@ -117,19 +118,67 @@ Album decisions:
   checks `Host: 127.0.0.1:<port>`, so normal LAN-hostname album requests receive
   403. This is not authentication; clients can supply the accepted Host header.
   Use `--bind 127.0.0.1` while testing the unauthenticated API.
-- The gallery UI is not connected to this API. No rotation, per-image download
-  route, quotas, or authentication is implemented in this increment.
+- The gallery UI is not connected to this API. No per-image download route,
+  quotas, or authentication is implemented yet.
+
+Rotation decisions:
+
+- Intervals are elapsed durations, not times of day: minimum 30 minutes,
+  default one hour, no maximum. The deadline is measured from when a refresh
+  completes. The interval and shuffle mode are stored in the rotation state but
+  are not configurable until the rotation-controls step.
+- `album/rotation` holds the pure state: an ordered or shuffled queue, history
+  for later next/previous controls, and reconciliation with the album list.
+  New uploads join the queue; deleted IDs are dropped.
+- `album/rotation_store` saves the state as a versioned text file,
+  `.rotation-state`, in the album root, replaced atomically. Malformed or
+  unsupported files are reported and never overwritten.
+- `album/rotation_step` performs one scheduling step. It saves reconciliation
+  and any new shuffle queue before refreshing, then records the shown image
+  and saves the new deadline after the refresh completes. An overdue deadline
+  gives one advance, not one per missed interval. A completed refresh is never
+  repeated because a later clock read or save failed; further refreshes wait
+  until the save succeeds.
+- First start displays immediately. Restarts resume the saved queue and
+  deadline. An empty album leaves the panel unchanged; a single image is shown
+  once and not refreshed again, including after restarts. Deleting the image
+  on screen waits for the next scheduled change.
+- `album/rotation_worker` runs the steps on one thread. It sleeps until the
+  deadline, or indefinitely when nothing is scheduled. Successful uploads and
+  deletions wake it. Failures are reported and retried after a fixed
+  five-second backoff that only shutdown interrupts.
+- `album/rotation_display` is the hardware-only panel adapter. It prepares the
+  frame once (decode, fit, Floyd–Steinberg), waits out the 180-second cooldown
+  in 100 ms slices that check for shutdown, and creates a fresh `Display` per
+  attempt. Shutdown can cancel a pending wait but never interrupts `show()`.
+- Only hardware builds define `INKHIBIT_HAS_DISPLAY` and start the worker. The
+  CLI tests use a test-only server binary without it, so automated uploads on
+  the Pi never refresh the panel.
+- The server starts the worker after binding and stops and joins it before
+  exiting, including when the server fails.
+- `--album-root` still has no default. The planned systemd service will pass
+  `/var/lib/inkhibit/album` and own permissions through
+  `StateDirectory=inkhibit`. Until then, manual runs need the state directory
+  and any root-owned `display.lock`/`display.state` files chowned to the
+  server account.
 
 ### Validation checkpoint
 
 - The maintainer built the hardware targets on the Pi and confirmed the
   six-color bars and upper-left L marker on the actual panel, then reported the
   setup working after the chip-select correction.
-- All **203 CTest cases pass** on the development machine and, as reported by
-  the maintainer, on the Raspberry Pi, including the nine album HTTP cases.
-  The suite includes eight EXIF, nine
-  cooldown, thirteen album-library, and twenty-four server cases. Automated hardware tests
-  use fakes and simulated clocks; physical validation is separate.
+- All **290 CTest cases pass** on the development machine and, as reported by
+  the maintainer, on the Raspberry Pi. The suite includes nine cooldown,
+  thirteen album-library, and twenty-four server cases, plus 87 rotation cases:
+  35 rotation-state, 16 state-file, 19 step, 9 worker, and 8 panel-adapter
+  cases. Automated hardware tests use fakes and simulated clocks; physical
+  validation is separate. The rotation tests also pass under AddressSanitizer,
+  UndefinedBehaviorSanitizer, and ThreadSanitizer on the development machine.
+- On the Pi, the maintainer uploaded a 600 × 400 PNG to the album API and saw it
+  appear on the panel automatically, then restarted the server with that single
+  image and confirmed no further refresh. A two-image timed advance has not
+  been observed on the panel yet; it is deferred until the browser can upload
+  to the album.
 - The maintainer generated previews with both methods and verified dithered
   image output, automatic cooldown waiting, and Ctrl+C cancellation on the Pi.
   The maintainer also displayed JPEGs with non-normal EXIF orientation and
@@ -202,21 +251,18 @@ Album decisions:
 
 ### Next implementation increment
 
-The 203-case suite has passed on the Pi, including the real-server album tests.
-A manual upload/restart/delete smoke test remains optional; it is not required
-to begin the next increment.
+Connect the browser gallery to the persistent album API. Uploads, listing,
+deletion, and errors should go through the server instead of tab-local storage,
+which needs a route that serves stored album images. The Host check must also
+allow the Pi's LAN hostname, such as `bippy.local`, without reopening the DNS
+rebinding risk. Never place an `api/` directory inside `web/`: static files are
+served before API routes. Once browser uploads work, verify a two-image timed
+advance on the panel.
 
-Implement timed album rotation through the existing image pipeline and
-display guard. Intervals are elapsed durations, from 30 minutes to multiple
-hours, not fixed times of day. The proposed default is one hour; no maximum
-interval has been chosen. Persist the interval across restarts, never interrupt
-an active refresh, and keep the existing hardware cooldown as an independent
-safety constraint.
-
-Before rotation implementation, settle startup/resume behavior, empty-album and
-single-image behavior, how deletions affect the current image, and hardware/state
-directory permissions for a non-root service account. Authentication and browser
-integration remain later work; no unauthenticated public deployment is intended.
+The step after that adds rotation controls (next/previous, reordering, shuffle,
+reshuffle, and an interval in minutes, hours, days, or 30-day months), status,
+authentication, and the systemd service. No unauthenticated public deployment
+is intended.
 
 ## Phase 1 milestones
 

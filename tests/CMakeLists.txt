@@ -16,6 +16,127 @@ foreach(case IN LISTS album_cases)
     set_tests_properties("album.${case}" PROPERTIES TIMEOUT 30)
 endforeach()
 
+add_executable(inkhibit_rotation_tests rotation_tests.cpp)
+target_link_libraries(inkhibit_rotation_tests PRIVATE inkhibit_album)
+target_compile_features(inkhibit_rotation_tests PRIVATE cxx_std_17)
+set_target_properties(inkhibit_rotation_tests PROPERTIES CXX_EXTENSIONS OFF)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(inkhibit_rotation_tests PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+set(rotation_cases
+    defaults intervals invalid_order invalid_queue invalid_history
+    sequential_cycle empty_single preserved_queue shuffle_cycles reshuffle
+    selection deleted_history success_queue success_navigation abandoned_history
+    rejected_target history_limit deadline_limits failed_display multiple_cycles
+    reconcile_unchanged reconcile_deletions reconcile_additions
+    reconcile_wraparound reconcile_navigation reconcile_shuffle reconcile_invalid
+    due_empty due_first_display due_single due_deadline due_missing_deadline
+    due_deleted_current due_restart due_invalid_state
+)
+foreach(case IN LISTS rotation_cases)
+    add_test(NAME "rotation.${case}" COMMAND inkhibit_rotation_tests "${case}")
+    set_tests_properties("rotation.${case}" PROPERTIES TIMEOUT 30)
+endforeach()
+
+add_executable(inkhibit_rotation_store_tests rotation_store_tests.cpp)
+target_link_libraries(inkhibit_rotation_store_tests PRIVATE inkhibit_album)
+target_compile_features(inkhibit_rotation_store_tests PRIVATE cxx_std_17)
+set_target_properties(inkhibit_rotation_store_tests PROPERTIES CXX_EXTENSIONS OFF)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(inkhibit_rotation_store_tests PRIVATE
+        -Wall -Wextra -Wpedantic)
+endif()
+
+set(rotation_store_cases
+    roundtrip optional_values precision missing replacement malformed_syntax
+    malformed_state truncated trailing_data deadline_bounds invalid_save
+    open_failure write_failure rename_failure invalid_path locale
+)
+foreach(case IN LISTS rotation_store_cases)
+    add_test(NAME "rotation_store.${case}"
+        COMMAND inkhibit_rotation_store_tests "${case}")
+    set_tests_properties("rotation_store.${case}" PROPERTIES TIMEOUT 30)
+endforeach()
+
+# Fake album, storage, clock, and panel callbacks; no files or hardware.
+add_executable(inkhibit_rotation_step_tests rotation_step_tests.cpp)
+target_link_libraries(inkhibit_rotation_step_tests PRIVATE inkhibit_album)
+target_compile_features(inkhibit_rotation_step_tests PRIVATE cxx_std_17)
+set_target_properties(inkhibit_rotation_step_tests PROPERTIES CXX_EXTENSIONS OFF)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(inkhibit_rotation_step_tests PRIVATE
+        -Wall -Wextra -Wpedantic)
+endif()
+
+set(rotation_step_cases
+    first_start first_start_empty waiting overdue new_cycle shuffle_saved
+    forward_history empty_album single_image reconcile deleted_current
+    save_before_display display_failure save_after_display clock_after_display
+    stop invalid_display_result missing_callbacks invalid_state
+)
+foreach(case IN LISTS rotation_step_cases)
+    add_test(NAME "rotation_step.${case}"
+        COMMAND inkhibit_rotation_step_tests "${case}")
+    set_tests_properties("rotation_step.${case}" PROPERTIES TIMEOUT 30)
+endforeach()
+
+# The real panel adapter and image pipeline, compiled against a fake Display
+# and DisplayGuard. Never touches the panel or /var/lib/inkhibit.
+add_executable(inkhibit_rotation_display_tests
+    rotation_display_tests.cpp
+    fakes/fake_display.cpp
+    "${PROJECT_SOURCE_DIR}/src/album/rotation_display.cpp"
+    "${PROJECT_SOURCE_DIR}/src/display_cooldown.cpp"
+)
+target_include_directories(inkhibit_rotation_display_tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/fakes"
+    "${PROJECT_SOURCE_DIR}/include"
+)
+target_link_libraries(inkhibit_rotation_display_tests PRIVATE
+    inkhibit_image
+    inkhibit_framebuffer
+    Threads::Threads
+)
+target_compile_features(inkhibit_rotation_display_tests PRIVATE cxx_std_17)
+set_target_properties(inkhibit_rotation_display_tests PROPERTIES CXX_EXTENSIONS OFF)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(inkhibit_rotation_display_tests PRIVATE
+        -Wall -Wextra -Wpedantic)
+endif()
+
+set(rotation_display_cases
+    success stop_before invalid_image cooldown_retry cooldown_cancel
+    stop_before_refresh stop_during_refresh display_failure
+)
+foreach(case IN LISTS rotation_display_cases)
+    add_test(NAME "rotation_display.${case}"
+        COMMAND inkhibit_rotation_display_tests "${case}")
+    set_tests_properties("rotation_display.${case}" PROPERTIES TIMEOUT 30)
+endforeach()
+
+# Real album store, state file, and worker thread with a fake panel.
+add_executable(inkhibit_rotation_worker_tests rotation_worker_tests.cpp)
+target_link_libraries(inkhibit_rotation_worker_tests PRIVATE
+    inkhibit_album Threads::Threads)
+target_compile_features(inkhibit_rotation_worker_tests PRIVATE cxx_std_17)
+set_target_properties(inkhibit_rotation_worker_tests PROPERTIES CXX_EXTENSIONS OFF)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(inkhibit_rotation_worker_tests PRIVATE
+        -Wall -Wextra -Wpedantic)
+endif()
+
+set(rotation_worker_cases
+    constructor_validation stop_before_run first_display resume_waiting
+    album_change_wakes stop_cancels_display error_backoff stop_during_backoff
+    corrupt_state
+)
+foreach(case IN LISTS rotation_worker_cases)
+    add_test(NAME "rotation_worker.${case}"
+        COMMAND inkhibit_rotation_worker_tests "${case}")
+    set_tests_properties("rotation_worker.${case}" PROPERTIES TIMEOUT 30)
+endforeach()
+
 add_library(inkhibit_driver_under_test OBJECT
     "${PROJECT_SOURCE_DIR}/src/waveshare_lgpio.c"
     "${WAVESHARE_DIR}/e-Paper/EPD_4in0e.c"
@@ -245,14 +366,28 @@ foreach(case IN ITEMS durations chunks retry recheck cancel recovery
     set_tests_properties("cooldown.${case}" PROPERTIES TIMEOUT 10)
 endforeach()
 
-# Exercise the real HTTP configuration and the actual inkhibit-server CLI on
-# free loopback ports. No display hardware is involved.
+# The real server CLI source, built without INKHIBIT_HAS_DISPLAY even on the
+# Pi. Test uploads must never start rotation or refresh the physical panel.
+add_executable(inkhibit_server_under_test
+    "${PROJECT_SOURCE_DIR}/src/server/main.cpp"
+)
+target_link_libraries(inkhibit_server_under_test PRIVATE
+    inkhibit_server
+    inkhibit_album
+)
+set_target_properties(inkhibit_server_under_test PROPERTIES CXX_EXTENSIONS OFF)
+
+# Exercise the real HTTP configuration and the server CLI on free loopback
+# ports. No display hardware is involved.
 add_executable(inkhibit_server_tests server_tests.cpp)
 target_link_libraries(inkhibit_server_tests PRIVATE inkhibit_server)
 target_compile_features(inkhibit_server_tests PRIVATE cxx_std_17)
 set_target_properties(inkhibit_server_tests PROPERTIES CXX_EXTENSIONS OFF)
-add_dependencies(inkhibit_server_tests inkhibit-server)
+add_dependencies(inkhibit_server_tests inkhibit_server_under_test)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(inkhibit_server_under_test PRIVATE
+        -Wall -Wextra -Wpedantic
+    )
     target_compile_options(inkhibit_server_tests PRIVATE
         -Wall -Wextra -Wpedantic
     )
@@ -269,7 +404,8 @@ set(server_cases
 )
 foreach(case IN LISTS server_cases)
     add_test(NAME "server.${case}" COMMAND inkhibit_server_tests
-        "${case}" "$<TARGET_FILE:inkhibit-server>" "${PROJECT_SOURCE_DIR}/web")
+        "${case}" "$<TARGET_FILE:inkhibit_server_under_test>"
+        "${PROJECT_SOURCE_DIR}/web")
     set_tests_properties("server.${case}" PROPERTIES TIMEOUT 30)
 endforeach()
 

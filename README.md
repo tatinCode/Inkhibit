@@ -16,18 +16,20 @@ Spectra 6**, using the model-specific `EPD_4in0e` driver.
 - `inkhibit-preview` saves a 600 × 400 PPM preview from the same framebuffer
   without accessing the panel.
 - `inkhibit-server` serves the browser gallery prototype over HTTP, with a
-  `/api/health` endpoint and an opt-in persistent album API. It does not access
-  the panel yet.
+  `/api/health` endpoint and an opt-in persistent album API. On Pi hardware
+  builds, album mode also rotates the album on the panel automatically.
 - The maintainer has verified the test pattern and dithered image display on
   the physical panel, including automatic cooldown waiting and cancellation.
-  All **203 CTest cases pass** on the development machine and, as reported by
-  the maintainer, on the Raspberry Pi, including the album HTTP tests.
+  All **290 CTest cases pass** on the development machine and, as reported by
+  the maintainer, on the Raspberry Pi.
+- The maintainer verified on the Pi that an image uploaded through the album
+  API appeared on the panel automatically, and that restarting the server with
+  that single image did not refresh it again.
 
 The gallery prototype in [web/](web/README.md) still keeps its artwork and
-previews in the browser; it is not yet connected to the server album.
-The intended frame workflow is a persistent album that rotates on a
-configurable interval of 30 minutes or longer. Automatic rotation is not
-implemented yet.
+previews in the browser; it is not yet connected to the server album, so it
+does not change the panel. Upload to the album API instead; see
+[Timed album rotation](#timed-album-rotation).
 
 See [the project plan](docs/PLAN.md#current-progress) for milestone status and
 the next implementation steps.
@@ -73,6 +75,18 @@ Coverage includes:
   write failures, and concurrent additions. Real-server tests exercise album
   uploads, listing across restarts, deletion, Host checks, storage-path
   restrictions, and upload limits including chunked requests.
+- Rotation ordering, shuffle queues, history navigation, album
+  reconciliation, deadlines, and the versioned `.rotation-state` file.
+- The rotation step's save-before-refresh ordering, single refresh for an
+  overdue deadline, and save/clock/display failure recovery without a repeated
+  refresh.
+- The rotation worker thread with a real album and state file: first display,
+  resuming a saved deadline, waking on uploads, retry backoff, and shutdown.
+- The panel adapter, compiled against a fake display: frame preparation,
+  cooldown retries, and cancellation before but never during a refresh.
+
+Server CLI tests run a test-only copy of the server built without panel
+support, so test uploads never refresh the physical panel, even on the Pi.
 
 The unchecked vendor branch and the C++ sources also receive compile-only
 checks. CTest uses fake hardware even when the hardware targets are enabled;
@@ -222,7 +236,7 @@ Options:
 | `--bind ADDRESS` | `0.0.0.0` | Address to listen on. `0.0.0.0` accepts connections on every network interface. |
 | `--port PORT` | `8080` | TCP port, 1–65535. |
 | `--web-root DIR` | `web` | Directory to serve. Relative paths are resolved from the current directory. |
-| `--album-root DIR` | Disabled | Enable the persistent album API using this directory, which must be outside the web root. |
+| `--album-root DIR` | Disabled | Enable the persistent album API using this directory, which must be outside the web root. On hardware builds, also rotates the album on the panel. |
 
 **The server is reachable by every device on your network and has no login
 yet.** Run it only on a network you trust, or use `--bind 127.0.0.1` to accept
@@ -242,8 +256,11 @@ tmux new -s inkhibit
 
 ### Persistent album API
 
-Album mode is optional and does not access the panel. Run from the repository
-root, using a private directory writable by the server account:
+Album mode is optional. **On a Pi hardware build, it also drives the panel:**
+uploading images to the album makes them appear on the frame (see
+[Timed album rotation](#timed-album-rotation)). Development-machine builds have
+no panel support and only store images. Run from the repository root, using a
+private directory writable by the server account:
 
 ```sh
 ./build/inkhibit-server --bind 127.0.0.1 --port 8081 \
@@ -307,8 +324,67 @@ Use only one server/store instance per album directory. Threads can share that
 instance, but separate processes are not coordinated. Files are published using
 temporary-file renames so partial PNG writes are not listed; sudden power-loss
 durability is not guaranteed. Do not manually edit the `.next-id` counter.
-This step has no image-download route, browser album controls, timer, or
-automatic display refresh.
+There is no image-download route or browser album control yet.
+
+### Timed album rotation
+
+On a Pi hardware build, `inkhibit-server --album-root DIR` runs a background
+worker that shows the album on the panel:
+
+- **First start** shows the first image immediately, subject to the hardware
+  cooldown. After that, the image changes every **hour**, measured from when
+  the previous refresh finished.
+- **Restarts resume** the saved order and deadline instead of refreshing
+  again. If the deadline passed while the server was stopped, the frame
+  advances **once**, not once per missed interval.
+- **An empty album** leaves the panel unchanged. **A single image** is shown
+  once and is not refreshed again, including after restarts; the e-ink panel
+  keeps it without power.
+- **Uploads** wake the worker, so the first image in an empty album appears
+  without waiting. New images join the rotation in upload order.
+- **Deleting the image on screen** leaves it displayed until the next
+  scheduled change.
+- **Ctrl+C or SIGTERM** cancels a pending cooldown wait, but a refresh already
+  in progress always finishes, followed by panel sleep, before the server exits.
+
+The interval and shuffle mode are not configurable yet; browser controls are
+planned. Display or storage errors are logged as `inkhibit-server: Rotation:
+...` and retried after five seconds. A refresh that completed is never
+repeated because saving its result failed.
+
+Rotation state is saved in `DIR/.rotation-state`, a versioned text file
+replaced atomically. Do not edit it while the server is running. A malformed
+file is reported and left untouched rather than overwritten.
+
+**The server account must be able to write `/var/lib/inkhibit/`**, which holds
+the display lock and cooldown state shared with `inkhibit-display`. If earlier
+`sudo` runs created those files as root, the worker logs a permission error
+every five seconds and never refreshes. For manual testing, give your account ownership without
+deleting the files, so the cooldown is preserved:
+
+```sh
+sudo mkdir -p /var/lib/inkhibit/album
+sudo chown "$(id -un):$(id -gn)" /var/lib/inkhibit /var/lib/inkhibit/album
+sudo chown "$(id -un):$(id -gn)" /var/lib/inkhibit/display.lock \
+  /var/lib/inkhibit/display.state   # only if these files already exist
+```
+
+Then run the server without `sudo` and upload a prepared 600 × 400 PNG from
+another terminal on the Pi:
+
+```sh
+./build/inkhibit-server --album-root /var/lib/inkhibit/album
+curl -i -H 'Content-Type: image/png' --data-binary @first.png \
+  http://127.0.0.1:8080/api/album
+```
+
+Export PNGs from the browser editor and copy them to the Pi first; JPEG files
+are rejected. A planned systemd service will set up these permissions itself.
+Avoid running `inkhibit-display` while the server is rotating. They share the
+same lock, so they never refresh at the same time. However, whichever starts
+second is refused: `inkhibit-display` exits with an error, and the worker logs
+it and retries after five seconds. A manual refresh also starts the cooldown
+the worker waits for, and the next rotation replaces the manual image.
 
 ## GPIO ownership and persistent state
 

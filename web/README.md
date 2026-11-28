@@ -12,9 +12,13 @@ After a CMake build, `inkhibit-server` can serve the same files. It is
 reachable from other devices on your network; see
 [Serve the web gallery](../README.md#serve-the-web-gallery).
 
-The optional [persistent album API](../README.md#persistent-album-api) is tested
-from the command line for now. This prototype still stores its gallery in the
-browser; it does not upload to the server album or control timed frame rotation.
+The optional [persistent album API](../README.md#persistent-album-api) is used
+from the command line for now. On the Pi, images uploaded there rotate on the
+panel automatically; see [Timed album rotation](../README.md#timed-album-rotation).
+This prototype still stores its gallery in the browser; it does not upload to
+the server album, and its slideshow never changes the panel. To show an
+artwork on the frame, download its processed PNG, copy it to the Pi, and upload
+it with `curl`.
 
 ## Try the gallery
 
