@@ -8,6 +8,7 @@ endif()
 
 set(album_cases
     validation dimensions corrupt_pixels size_limit persistence numeric_order
+    read_png_bytes read_png_missing read_png_nonregular read_png_invalid_sizes
     invalid_add ignored_entries invalid_root bad_counter collision write_failure
     concurrent_adds
 )

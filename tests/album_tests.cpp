@@ -156,6 +156,70 @@ void persistence()
     REQUIRE(reopened.add(white) > second);
 }
 
+void read_png_bytes()
+{
+    TemporaryDirectory temp;
+    const auto white = png();
+    auto black = png(600, 400, 0);
+    black.resize(album::max_png_bytes, 0); // Inclusive size limit.
+    album::ImageId first, second;
+    {
+        album::AlbumStore store(temp.path);
+        first = store.add(white);
+        second = store.add(black);
+        const auto result = store.read_png(first);
+        REQUIRE(result);
+        REQUIRE(Bytes(result->begin(), result->end()) == white);
+    }
+    const album::AlbumStore reopened(temp.path);
+    const auto first_result = reopened.read_png(first);
+    const auto second_result = reopened.read_png(second);
+    REQUIRE(first_result && second_result);
+    REQUIRE(Bytes(first_result->begin(), first_result->end()) == white);
+    REQUIRE(Bytes(second_result->begin(), second_result->end()) == black);
+}
+
+void read_png_missing()
+{
+    TemporaryDirectory temp;
+    album::AlbumStore store(temp.path);
+    write_file(temp.path / "0.png", "not a valid ID");
+    REQUIRE(!store.read_png(0));
+    REQUIRE(!store.read_png(99));
+
+    const auto id = store.add(png());
+    REQUIRE(store.read_png(id));
+    REQUIRE(store.remove(id));
+    REQUIRE(!store.read_png(id));
+}
+
+void read_png_nonregular()
+{
+    TemporaryDirectory temp;
+    const auto root = temp.path / "album";
+    const album::AlbumStore store(root);
+    const auto outside = temp.path / "outside.png";
+    write_file(outside, "not an album entry");
+    fs::create_directory(root / "1.png");
+    fs::create_symlink(outside, root / "2.png");
+    fs::create_symlink(temp.path / "missing.png", root / "3.png");
+
+    REQUIRE(!store.read_png(1));
+    REQUIRE(!store.read_png(2));
+    REQUIRE(!store.read_png(3));
+}
+
+void read_png_invalid_sizes()
+{
+    TemporaryDirectory temp;
+    const album::AlbumStore store(temp.path);
+    write_file(temp.path / "1.png", "");
+    write_file(temp.path / "2.png", std::string(album::max_png_bytes + 1, 'x'));
+
+    expect_throw<std::runtime_error>([&] { store.read_png(1); });
+    expect_throw<std::runtime_error>([&] { store.read_png(2); });
+}
+
 void numeric_order()
 {
     TemporaryDirectory temp;
@@ -297,6 +361,10 @@ int main(int argc, char** argv)
             {"validation", validation}, {"dimensions", dimensions},
             {"corrupt_pixels", corrupt_pixels}, {"size_limit", size_limit},
             {"persistence", persistence}, {"numeric_order", numeric_order},
+            {"read_png_bytes", read_png_bytes},
+            {"read_png_missing", read_png_missing},
+            {"read_png_nonregular", read_png_nonregular},
+            {"read_png_invalid_sizes", read_png_invalid_sizes},
             {"invalid_add", invalid_add}, {"ignored_entries", ignored_entries},
             {"invalid_root", invalid_root}, {"bad_counter", bad_counter},
             {"collision", collision}, {"write_failure", write_failure},
