@@ -80,7 +80,7 @@ an image, refreshes the panel once, and puts it to sleep. Phase 1 is complete.
 | 2. Persistent album storage and add/list/remove API (`web-album`) | Implemented; storage and HTTP tests pass on PC and Pi. |
 | 3. Timed album rotation (`timed-rotation`) | Implemented; tests pass on PC and Pi. Upload-to-panel and single-image restart verified on the panel; a two-image timed advance is deferred until browser integration. |
 | 4. Browser gallery connected to the album API | Implemented: list, preview, upload, delete, error reporting, and LAN-hostname support. Two-image timed advance on the Pi still needs validation. |
-| 5. Rotation controls, status, authentication, systemd service | Next. |
+| 5. Rotation controls, status, authentication, systemd service | Frame status, interval, and next/previous implemented; physical validation, shuffle, reordering, authentication, and systemd are outstanding. |
 
 The main workflow is an album stored on the Pi that rotates without a browser
 remaining open, not a one-off `POST /api/display` action. An optional "Show now"
@@ -125,10 +125,11 @@ Album decisions:
 
 Rotation decisions:
 
-- Intervals are elapsed durations, not times of day: minimum 30 minutes,
-  default one hour, no maximum. The deadline is measured from when a refresh
-  completes. The interval and shuffle mode are stored in the rotation state but
-  are not configurable until the rotation-controls step.
+- Intervals are elapsed durations, not times of day. New albums default to
+  three minutes, also the minimum. Existing saved intervals are preserved.
+  The deadline is measured from refresh completion, or from the time a new
+  interval is applied. The browser can set the interval; shuffle control
+  is still planned.
 - `album/rotation` holds the pure state: an ordered or shuffled queue, history
   for later next/previous controls, and reconciliation with the album list.
   New uploads join the queue; deleted IDs are dropped.
@@ -255,8 +256,8 @@ Rotation decisions:
 
 Verify a two-image timed advance on the Pi after uploading from the browser.
 
-The next increment adds rotation controls (next/previous, reordering, shuffle,
-reshuffle, and an interval in minutes, hours, days, or 30-day months), status,
+Verify browser frame status, next/previous, and saved interval changes on the
+Pi. The remaining work includes reordering, shuffle and reshuffle controls,
 authentication, and the systemd service. No unauthenticated public deployment
 is intended.
 

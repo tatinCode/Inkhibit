@@ -331,9 +331,9 @@ durability is not guaranteed. Do not manually edit the `.next-id` counter.
 On a Pi hardware build, `inkhibit-server --album-root DIR` runs a background
 worker that shows the album on the panel:
 
-- **First start** shows the first image immediately, subject to the hardware
-  cooldown. After that, the image changes every **hour**, measured from when
-  the previous refresh finished.
+- **First start** shows the first image as soon as the hardware cooldown
+  permits. The default and minimum interval are **3 minutes**. Automatic
+  changes are scheduled from the previous refresh's completion.
 - **Restarts resume** the saved order and deadline instead of refreshing
   again. If the deadline passed while the server was stopped, the frame
   advances **once**, not once per missed interval.
@@ -343,12 +343,31 @@ worker that shows the album on the panel:
 - **Uploads** wake the worker, so the first image in an empty album appears
   without waiting. New images join the rotation in upload order.
 - **Deleting the image on screen** leaves it displayed until the next
-  scheduled change.
+  scheduled change. If you empty the album and then upload a replacement,
+  it is eligible right away, subject to the cooldown.
 - **Ctrl+C or SIGTERM** cancels a pending cooldown wait, but a refresh already
   in progress always finishes, followed by panel sleep, before the server exits.
 
-The interval and shuffle mode are not configurable yet; browser controls are
-planned. Display or storage errors are logged as `inkhibit-server: Rotation:
+Under **Your frame**, the gallery shows the last successfully displayed image
+and the next scheduled change. **Next** and **Previous** request a real panel
+update through the worker. **Previous** is available only when an earlier image
+is still in the album. A pending request can wait for the hardware cooldown;
+it does not interrupt or bypass a refresh. Gallery selection and the separate
+browser preview slideshow do not send frame commands.
+
+Save an interval in minutes, hours, days, or 30-day months. Changing a saved
+interval starts a new countdown from when the worker applies it. Existing
+saved intervals are preserved until changed. Shuffle and ordering controls
+are not available yet.
+
+The hardware build exposes `GET /api/frame` and
+`POST /api/frame/{next,previous,interval}` when album mode is enabled.
+Commands require `X-Inkhibit-Frame: 1`; the interval body is a decimal count
+of seconds. `202 Accepted` means the worker received the request, not that
+the panel has refreshed; `409 Conflict` means it was busy or the action was
+unavailable. These endpoints are for trusted-LAN use only.
+
+Display or storage errors are logged as `inkhibit-server: Rotation:
 ...` and retried after five seconds. A refresh that completed is never
 repeated because saving its result failed.
 

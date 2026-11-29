@@ -1,7 +1,9 @@
 #include "inkhibit/album/rotation_step.hpp"
 
+#include <algorithm>
 #include <stdexcept>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
 
 namespace inkhibit::album {
@@ -83,7 +85,8 @@ RotationStepResult run_rotation_step(
     RotationStepState& state,
     const RotationStepCallbacks& callbacks,
     std::mt19937& random,
-    const std::atomic<bool>& stop_requested)
+    const std::atomic<bool>& stop_requested,
+    const RotationCommand& command)
 {
     if (!callbacks.list_images || !callbacks.load_state
         || !callbacks.save_state || !callbacks.display || !callbacks.now) {
@@ -128,12 +131,38 @@ RotationStepResult run_rotation_step(
     auto updated = *state.rotation;
     reconcile_rotation_images(updated, callbacks.list_images(), random);
 
+    // A wholly replaced album (including an observed empty album being
+    // refilled) can show its first image without waiting on the old schedule.
+    if (updated.next_change && !updated.order.empty() && updated.history_position) {
+        const auto displayed = updated.history[*updated.history_position];
+        if (std::find(updated.order.begin(), updated.order.end(), displayed) == updated.order.end()) {
+            const std::unordered_set<ImageId> previous(
+                state.rotation->order.begin(), state.rotation->order.end());
+            if (std::none_of(updated.order.begin(), updated.order.end(),
+                    [&](ImageId id) { return previous.count(id) != 0; })) {
+                updated.next_change.reset();
+            }
+        }
+    }
+
     const auto now = callbacks.now();
+    if (command.interval && *command.interval != updated.settings.interval) {
+        if (*command.interval < minimum_rotation_interval) {
+            throw std::invalid_argument("Rotation interval must be at least 3 minutes");
+        }
+        const auto deadline = next_deadline(now, *command.interval);
+        updated.settings.interval = *command.interval;
+        if (updated.next_change) updated.next_change = deadline;
+    }
     const bool due = rotation_change_due(updated, now);
 
     std::optional<RotationTarget> target;
 
-    if (due) {
+    if (command.direction == RotationDirection::previous) {
+        target = previous_rotation_target(updated);
+    }
+    if (!target && (due || (command.direction == RotationDirection::next
+                            && !inactive(updated)))) {
         // Follow forward history before generating a new cycle.
         target = next_rotation_target(updated);
 
@@ -156,7 +185,7 @@ RotationStepResult run_rotation_step(
         return RotationStepResult::stopped;
     }
 
-    if (!due) {
+    if (!target && !due) {
         return inactive(*state.rotation)
             ? RotationStepResult::idle
             : RotationStepResult::waiting;

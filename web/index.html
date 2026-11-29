@@ -117,11 +117,33 @@
         </div>
 
         <aside class="exhibition-controls" aria-label="Exhibition controls">
-          <section class="card slideshow-card" aria-labelledby="slideshow-title">
-            <p class="eyebrow">Take it slow</p>
-            <h2 id="slideshow-title">A new perspective.<br>Every few minutes.</h2>
-            <p class="muted">Let your collection unfold, one piece at a time.</p>
+          <section class="card device-card" aria-labelledby="frame-title">
+            <h2 id="frame-title">Your frame</h2>
+            <p id="frame-status" class="muted" role="status">Checking frame status…</p>
+            <p id="frame-schedule" class="muted" hidden></p>
+            <div class="frame-navigation" role="group" aria-label="Change artwork on the frame">
+              <button id="frame-previous" type="button" class="button secondary" disabled>Previous</button>
+              <button id="frame-next" type="button" class="button primary" disabled>Next</button>
+            </div>
+            <form id="frame-settings">
+              <label for="frame-interval">Frame rotation interval</label>
+              <div class="frame-interval-fields">
+                <input id="frame-interval" type="number" inputmode="numeric" min="1" step="1" value="3" required disabled>
+                <select id="frame-unit" aria-label="Interval unit" disabled>
+                  <option value="60">Minutes</option>
+                  <option value="3600">Hours</option>
+                  <option value="86400">Days</option>
+                  <option value="2592000">Months (30 days)</option>
+                </select>
+              </div>
+              <p class="preview-note">Minimum 3 minutes. Changes still respect the panel cooldown.</p>
+              <button id="frame-save" class="button secondary" type="submit" disabled>Save interval</button>
+            </form>
+            <p id="frame-feedback" class="feedback" role="status"></p>
+          </section>
 
+          <details class="card slideshow-card">
+            <summary>Browser preview slideshow</summary>
             <label for="slideshow-interval">Change artwork every</label>
             <select id="slideshow-interval">
               <option value="180">3 minutes</option>
@@ -133,15 +155,8 @@
               Start slideshow
             </button>
             <p id="slideshow-status" class="slideshow-status">Add two artworks to start a slideshow.</p>
-            <p class="preview-note">Browser simulation only. No physical frame is updated.</p>
-          </section>
-
-          <section class="card device-card">
-            <div class="device-heading">
-              <h2>Your frame</h2>
-            </div>
-            <p class="muted">On the Pi, the server rotates this album on the panel. Selecting an artwork here only changes the browser preview.</p>
-          </section>
+            <p class="preview-note">This slideshow and gallery selection only change the browser preview.</p>
+          </details>
         </aside>
       </div>
 

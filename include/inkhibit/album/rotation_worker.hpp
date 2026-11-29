@@ -4,10 +4,12 @@
 #include "inkhibit/album/store.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <filesystem>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 
 namespace inkhibit::album {
@@ -26,6 +28,24 @@ namespace inkhibit::album {
 
     // Receives recoverable errors. Must not throw.
     using RotationErrorHandler = std::function<void(const std::string&)>;
+
+    enum class RotationDirection { next, previous };
+
+    struct RotationCommand {
+        std::optional<RotationDirection> direction;
+        std::optional<std::chrono::seconds> interval;
+    };
+
+    struct RotationStatus {
+        bool ready = false;
+        bool busy = false;
+        bool error = false;
+        bool can_next = false;
+        bool can_previous = false;
+        std::optional<ImageId> displayed;
+        std::optional<std::chrono::system_clock::time_point> next_change;
+        std::chrono::seconds interval{};
+    };
 
     class RotationWorker {
         public:
@@ -49,6 +69,11 @@ namespace inkhibit::album {
             // Thread-safe. Call after a successful album upload or deletion.
             void notify_album_changed();
 
+            RotationStatus status() const;
+            // At most one command is accepted at a time. The worker applies it.
+            bool request_navigation(RotationDirection direction);
+            bool request_interval(std::chrono::seconds interval);
+
         private:
             AlbumStore& store_;
             std::filesystem::path album_root_;
@@ -56,9 +81,11 @@ namespace inkhibit::album {
             RotationErrorHandler report_error_;
 
             std::atomic<bool> stop_requested_{false};
-            std::mutex mutex_;
+            mutable std::mutex mutex_;
             std::condition_variable changed_;
             bool album_changed_ = false;
+            RotationStatus status_;
+            std::optional<RotationCommand> command_;
     };
 
 } // namespace inkhibit::album

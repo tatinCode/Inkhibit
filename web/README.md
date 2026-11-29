@@ -27,6 +27,9 @@ download previews, but the server album is unavailable.
 5. Add a second artwork to enable the browser slideshow (3, 5, or 10 minutes).
 6. Select thumbnails to change the browser preview. Use **Remove** to delete
    an image from the server album; Escape cancels the confirmation dialog.
+7. On a Pi hardware build, use **Your frame** for real panel status,
+   **Next**, **Previous**, and the saved rotation interval. The minimum and
+   default for new albums are three minutes. The panel cooldown still applies.
 
 The collection displays **24 processed snapshots per page**. Use First,
 Previous, numbered shortcuts, Next, and Last to browse, or enter any valid page
@@ -54,7 +57,7 @@ approximate, not calibrated representations of the physical panel.
 - Image decoding is delegated to the browser. The pixel limit is checked after
   decoding and is not a strict limit on decoder memory use.
 
-Authentication, frame status, and panel rotation controls are planned.
+Authentication, shuffle, and reordering are planned.
 
 ## Optional browser regression tests
 
@@ -68,7 +71,7 @@ node /tmp/opencode/inkhibit-ui-tests/node_modules/playwright/cli.js install chro
 NODE_PATH=/tmp/opencode/inkhibit-ui-tests/node_modules node web/tests/pagination.cjs
 ```
 
-The test starts its own local server with a mock album API. It covers listing,
-upload bytes, deletion, API errors, large IDs, pagination, browser slideshow
+The test starts its own local server with mock album and frame APIs. It covers
+frame controls, listing, upload bytes, deletion, API errors, large IDs, pagination, browser slideshow
 playback, and mobile layouts. It never contacts physical hardware. To use an
 existing Chromium binary, set `INKHIBIT_CHROMIUM` to its path.

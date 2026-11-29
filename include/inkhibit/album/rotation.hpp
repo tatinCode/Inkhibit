@@ -11,8 +11,8 @@
 
 namespace inkhibit::album {
 
-    inline constexpr auto minimum_rotation_interval = std::chrono::minutes{30};
-    inline constexpr auto default_rotation_interval = std::chrono::minutes{60};
+    inline constexpr auto minimum_rotation_interval = std::chrono::minutes{3};
+    inline constexpr auto default_rotation_interval = std::chrono::minutes{3};
     inline constexpr std::size_t maximum_rotation_history = 256;
 
     struct RotationSettings {

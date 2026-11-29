@@ -66,7 +66,7 @@ album::RotationState example()
 void defaults()
 {
     album::RotationState state;
-    REQUIRE(state.settings.interval == 1h);
+    REQUIRE(state.settings.interval == 3min);
     REQUIRE(!state.settings.shuffle);
     REQUIRE(!state.history_position);
     REQUIRE(!state.next_change);
@@ -77,12 +77,12 @@ void defaults()
 
 void intervals()
 {
-    for (const auto interval : {0s, -1s, 1799s}) {
+    for (const auto interval : {0s, -1s, 179s}) {
         album::RotationState state;
         state.settings.interval = interval;
         expect_invalid([&] { album::validate_rotation_state(state); });
     }
-    for (const auto interval : {1800s, 3600s, 86400s}) {
+    for (const auto interval : {180s, 1800s, 3600s, 86400s}) {
         album::RotationState state;
         state.settings.interval = interval;
         album::validate_rotation_state(state);
@@ -293,7 +293,7 @@ void success_queue()
         *album::next_rotation_target(state), completed);
     REQUIRE(state.history == (Ids{8}));
     REQUIRE(state.history_position == 0);
-    REQUIRE(state.next_change == completed + 1h);
+    REQUIRE(state.next_change == completed + 3min);
 }
 
 void success_navigation()
@@ -306,13 +306,13 @@ void success_navigation()
     REQUIRE(state.history_position == 1);
     REQUIRE(state.history == before.history);
     REQUIRE(state.remaining == before.remaining);
-    REQUIRE(state.next_change == completed + 1h);
+    REQUIRE(state.next_change == completed + 3min);
     album::record_rotation_success(state,
         *album::next_rotation_target(state), completed + 2h);
     REQUIRE(state.history_position == 2);
     REQUIRE(state.history == before.history);
     REQUIRE(state.remaining == before.remaining);
-    REQUIRE(state.next_change == completed + 3h);
+    REQUIRE(state.next_change == completed + 2h + 3min);
 }
 
 void abandoned_history()
@@ -722,7 +722,7 @@ void due_invalid_state()
 {
     std::vector<album::RotationState> invalid;
     auto state = example();
-    state.settings.interval = 1799s;
+    state.settings.interval = 179s;
     invalid.push_back(state);
     state = example();
     state.history_position = state.history.size();

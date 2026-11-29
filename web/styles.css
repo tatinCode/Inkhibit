@@ -205,6 +205,44 @@ canvas {
   margin-top: 8px;
 }
 
+.frame-navigation,
+.frame-interval-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.frame-navigation .button,
+#frame-settings input,
+#frame-settings select,
+#frame-settings .button {
+  min-height: 44px;
+}
+
+#frame-settings input {
+  width: 100%;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--surface);
+}
+
+.slideshow-card summary {
+  cursor: pointer;
+}
+
+@media (max-width: 580px) {
+  #frame-save,
+  #refresh-album {
+    width: 100%;
+    min-height: 44px;
+  }
+
+  #crop-zoom {
+    min-height: 44px;
+  }
+}
+
 .empty-state {
   display: flex;
   flex-direction: column;

@@ -2,6 +2,7 @@
 
 #include "inkhibit/album/store.hpp"
 #include "inkhibit/album/image.hpp"
+#include "inkhibit/album/rotation.hpp"
 #include "inkhibit/album/rotation_worker.hpp"
 
 #ifdef INKHIBIT_HAS_DISPLAY
@@ -21,6 +22,7 @@
 #include <filesystem>
 #include <stdexcept>
 #include <charconv>
+#include <chrono>
 #include <system_error>
 
 #include <arpa/inet.h>
@@ -301,6 +303,79 @@ int main(int argc, char** argv) {
                     }
                     return false;
                 };
+
+            server.Get("/api/frame",
+                    [&rotation, valid_album_host](const httplib::Request& request,
+                        httplib::Response& response) {
+                    if (!valid_album_host(request)) {
+                        response.status = 403;
+                        return;
+                    }
+                    response.set_header("Cache-Control", "no-store");
+                    if (!rotation) {
+                        response.status = 404;
+                        return;
+                    }
+                    const auto status = rotation->status();
+                    const auto boolean = [](bool value) { return value ? "true" : "false"; };
+                    const auto displayed = status.displayed
+                        ? "\"" + std::to_string(*status.displayed) + "\"" : "null";
+                    const auto next_change = status.next_change
+                        ? std::to_string(std::chrono::duration_cast<std::chrono::seconds>(
+                            status.next_change->time_since_epoch()).count()) : "null";
+                    response.set_content(std::string("{\"ready\":") + boolean(status.ready)
+                        + ",\"busy\":" + boolean(status.busy)
+                        + ",\"error\":" + boolean(status.error)
+                        + ",\"canNext\":" + boolean(status.can_next)
+                        + ",\"canPrevious\":" + boolean(status.can_previous)
+                        + ",\"displayed\":" + displayed
+                        + ",\"nextChange\":" + next_change
+                        + ",\"intervalSeconds\":" + std::to_string(status.interval.count())
+                        + "}\n", "application/json");
+                    });
+
+            server.Post(R"(/api/frame/(next|previous|interval))",
+                    [&rotation, valid_album_host](const httplib::Request& request,
+                        httplib::Response& response) {
+                    // A cross-origin browser cannot send the custom header
+                    // without a CORS preflight, which this server does not allow.
+                    if (!valid_album_host(request)
+                            || request.get_header_value_count("X-Inkhibit-Frame") != 1
+                            || request.get_header_value("X-Inkhibit-Frame") != "1") {
+                        response.status = 403;
+                        return;
+                    }
+                    if (!rotation) {
+                        response.status = 404;
+                        return;
+                    }
+                    const auto action = request.matches[1].str();
+                    bool accepted;
+                    if (action == "interval") {
+                        using Clock = std::chrono::system_clock;
+                        std::chrono::seconds::rep count = 0;
+                        const auto* end = request.body.data() + request.body.size();
+                        const auto parsed = std::from_chars(request.body.data(), end, count);
+                        const std::chrono::seconds interval{count};
+                        if (parsed.ec != std::errc{} || parsed.ptr != end
+                                || interval < inkhibit::album::minimum_rotation_interval
+                                || interval > std::chrono::duration_cast<std::chrono::seconds>(
+                                    Clock::duration::max())
+                                || Clock::now() > Clock::time_point::max()
+                                    - std::chrono::duration_cast<Clock::duration>(interval)) {
+                            response.status = 400;
+                            response.set_content("Enter an interval of at least 3 minutes that fits the frame clock.\n",
+                                "text/plain");
+                            return;
+                        }
+                        accepted = rotation->request_interval(interval);
+                    } else {
+                        accepted = rotation->request_navigation(action == "next"
+                            ? inkhibit::album::RotationDirection::next
+                            : inkhibit::album::RotationDirection::previous);
+                    }
+                    response.status = accepted ? 202 : 409;
+                    });
 
             server.Get("/api/album",
                     [&store = *album, valid_album_host](const httplib::Request& request,

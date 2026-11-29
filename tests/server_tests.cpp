@@ -808,6 +808,31 @@ void test_album_disabled()
     REQUIRE(removed && removed->status == 404);
 }
 
+void test_frame_without_display()
+{
+    Site site;
+    auto process = start_album(site, site.directory.path / "album");
+    auto client = album_client(process.port);
+    const auto status = client.Get("/api/frame");
+    REQUIRE(status && status->status == 404);
+    const httplib::Headers wrong_host{{"Host", "untrusted.example:"
+        + std::to_string(process.port)}};
+    const auto rejected = client.Get("/api/frame", wrong_host);
+    REQUIRE(rejected && rejected->status == 403);
+    const httplib::Headers command_header{{"X-Inkhibit-Frame", "1"}};
+    const httplib::Headers duplicate_header{
+        {"X-Inkhibit-Frame", "1"}, {"X-Inkhibit-Frame", "1"}};
+    for (const auto* action : {"next", "previous", "interval"}) {
+        const auto path = std::string("/api/frame/") + action;
+        const auto missing = client.Post(path, "180", "text/plain");
+        REQUIRE(missing && missing->status == 403);
+        const auto duplicate = client.Post(path, duplicate_header, "180", "text/plain");
+        REQUIRE(duplicate && duplicate->status == 403);
+        const auto unavailable = client.Post(path, command_header, "180", "text/plain");
+        REQUIRE(unavailable && unavailable->status == 404);
+    }
+}
+
 void test_album_lifecycle()
 {
     Site site;
@@ -1150,6 +1175,7 @@ int main(int argc, char** argv)
             {"cli_signals", test_cli_signals},
             {"cli_default_bind", test_cli_default_bind},
             {"album_disabled", test_album_disabled},
+            {"frame_without_display", test_frame_without_display},
             {"album_lifecycle", test_album_lifecycle},
             {"album_read_image", test_album_read_image},
             {"album_read_ids", test_album_read_ids},

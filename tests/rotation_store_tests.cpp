@@ -290,7 +290,7 @@ void malformed_state()
     TemporaryDirectory directory;
     const auto path = directory.path / ".rotation-state";
     const std::vector<std::pair<std::string, std::string>> changes{
-        {"interval 7200", "interval 1799"},
+        {"interval 7200", "interval 179"},
         {"interval 7200", "interval -1"},
         {"position 1 2", "position 0"},
         {"position 1 2", "position 1 99"},

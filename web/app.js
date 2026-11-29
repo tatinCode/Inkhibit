@@ -5,6 +5,7 @@ const HEIGHT = 400;
 const MAX_BYTES = 20 * 1024 * 1024;
 const MAX_PIXELS = 24_000_000;
 const ALBUM_URL = "/api/album";
+const FRAME_URL = "/api/frame";
 
 // Approximate preview colors, not calibrated measurements of the panel.
 const PALETTE = [
@@ -45,6 +46,15 @@ const collectionName = document.querySelector("#collection-current-name");
 const collectionDetails = document.querySelector("#collection-current-details");
 const galleryFeedback = document.querySelector("#gallery-feedback");
 const refreshAlbumButton = document.querySelector("#refresh-album");
+const frameStatusText = document.querySelector("#frame-status");
+const frameSchedule = document.querySelector("#frame-schedule");
+const framePrevious = document.querySelector("#frame-previous");
+const frameNext = document.querySelector("#frame-next");
+const frameSettings = document.querySelector("#frame-settings");
+const frameInterval = document.querySelector("#frame-interval");
+const frameUnit = document.querySelector("#frame-unit");
+const frameSave = document.querySelector("#frame-save");
+const frameFeedback = document.querySelector("#frame-feedback");
 const slideshowButton = document.querySelector("#slideshow-toggle");
 const slideshowInterval = document.querySelector("#slideshow-interval");
 const slideshowStatus = document.querySelector("#slideshow-status");
@@ -94,6 +104,12 @@ let pendingDeleteId = null;
 let slideshowTimer = null;
 let nextChangeAt = 0;
 let collectionPage = 1;
+let frameStatus = null;
+let frameUnavailable = "Checking frame status…";
+let framePoll = null;
+let frameReading = false;
+let frameSending = false;
+let frameIntervalInitialized = false;
 
 // The server owns the album. This is a browser snapshot of its IDs.
 const collection = [];
@@ -153,6 +169,116 @@ function albumArtwork(id) {
 function albumRequest(url, options = {}) {
   return fetch(url, { cache: "no-store", signal: AbortSignal.timeout(15000), ...options });
 }
+
+function renderFrame() {
+  const status = frameStatus;
+  const ready = signedIn && status?.ready && !status.busy && !frameSending;
+  framePrevious.disabled = !ready || !status.canPrevious;
+  frameNext.disabled = !ready || !status.canNext;
+  frameInterval.disabled = frameUnit.disabled = frameSave.disabled = !ready;
+  const displayed = status?.displayed ? `On the frame: Artwork ${status.displayed}.` : "No album artwork shown yet.";
+  const message = !status ? frameUnavailable
+    : status.busy ? `${displayed} Working or waiting for panel cooldown…`
+    : status.error ? `${displayed} The frame reported an error. Check the server log.`
+    : !status.ready ? "The frame is starting…" : displayed;
+  if (frameStatusText.textContent !== message) frameStatusText.textContent = message;
+  frameSchedule.hidden = !status?.ready;
+  if (status?.ready) {
+    const units = [...frameUnit.options].reverse();
+    const unit = units.find((option) => status.intervalSeconds % Number(option.value) === 0);
+    const amount = unit ? status.intervalSeconds / Number(unit.value) : status.intervalSeconds;
+    const next = status.nextChange === null ? ""
+      : ` Next scheduled change: ${new Date(status.nextChange * 1000).toLocaleString()}.`;
+    frameSchedule.textContent = `Interval: ${amount} ${unit ? unit.textContent.toLowerCase() : "seconds"}.${next}`;
+    if (!frameIntervalInitialized) {
+      frameIntervalInitialized = true;
+      frameUnit.value = unit?.value ?? "60";
+      frameInterval.value = unit ? amount : Math.ceil(amount / 60);
+    }
+  }
+}
+
+async function loadFrame() {
+  if (!signedIn || frameReading || frameSending) return;
+  const session = sessionVersion;
+  frameReading = true;
+  try {
+    const response = await albumRequest(FRAME_URL);
+    if (session !== sessionVersion || frameSending) return;
+    if (!response.ok) {
+      frameStatus = null;
+      frameUnavailable = response.status === 404
+        ? "Frame controls are unavailable on this server."
+        : "Could not load frame status.";
+    } else {
+      const status = await response.json();
+      if (session !== sessionVersion || frameSending) return;
+      frameStatus = status;
+    }
+  } catch {
+    if (session !== sessionVersion || frameSending) return;
+    frameStatus = null;
+    frameUnavailable = "Could not reach the frame server.";
+  } finally {
+    if (session === sessionVersion) {
+      frameReading = false;
+      renderFrame();
+    }
+  }
+}
+
+function setFrameFeedback(message, error = false) {
+  frameFeedback.textContent = message;
+  frameFeedback.classList.toggle("error", error);
+}
+
+async function sendFrameCommand(command, body = "") {
+  if (!signedIn || frameSending || !frameStatus?.ready || frameStatus.busy) return;
+  const session = sessionVersion;
+  frameSending = true;
+  setFrameFeedback("Sending request…");
+  renderFrame();
+  try {
+    const response = await albumRequest(`${FRAME_URL}/${command}`, {
+      method: "POST",
+      headers: { "X-Inkhibit-Frame": "1", "Content-Type": "text/plain" },
+      body,
+    });
+    if (session !== sessionVersion) return;
+    if (response.status === 202) {
+      frameStatus.busy = true;
+      setFrameFeedback("Request accepted. Watch frame status for the result.");
+    } else if (response.status === 409) {
+      setFrameFeedback("The frame is busy or that action is not available.", true);
+    } else if (response.status === 400) {
+      setFrameFeedback("Enter an interval of at least 3 minutes that fits the frame clock.", true);
+    } else {
+      setFrameFeedback(`The frame refused the request (HTTP ${response.status}).`, true);
+    }
+  } catch {
+    if (session === sessionVersion) {
+      setFrameFeedback("Could not confirm the request. Check frame status before trying again.", true);
+    }
+  } finally {
+    if (session === sessionVersion) {
+      frameSending = false;
+      renderFrame();
+      void loadFrame();
+    }
+  }
+}
+
+framePrevious.addEventListener("click", () => void sendFrameCommand("previous"));
+frameNext.addEventListener("click", () => void sendFrameCommand("next"));
+frameSettings.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const seconds = frameInterval.valueAsNumber * Number(frameUnit.value);
+  if (!Number.isSafeInteger(seconds) || seconds < 180) {
+    setFrameFeedback("Enter a whole number of minutes, hours, days, or months, totaling at least 3 minutes.", true);
+    return;
+  }
+  void sendFrameCommand("interval", String(seconds));
+});
 
 function albumError(response, action) {
   if (response.status === 403) return "Album access was refused. Open the gallery at an address printed by the server.";
@@ -582,6 +708,8 @@ loginForm.addEventListener("submit", (event) => {
   loginScreen.hidden = true;
   document.body.classList.remove("locked");
   void loadAlbum();
+  void loadFrame();
+  framePoll = window.setInterval(loadFrame, 5000);
   logoutButton.focus({ preventScroll: true });
   window.scrollTo(0, 0);
 });
@@ -590,6 +718,13 @@ logoutButton.addEventListener("click", () => {
   if (logoutButton.disabled) return;
   signedIn = false;
   sessionVersion++;
+  window.clearInterval(framePoll);
+  framePoll = null;
+  frameStatus = null;
+  frameUnavailable = "Checking frame status…";
+  frameReading = frameSending = frameIntervalInitialized = false;
+  setFrameFeedback("");
+  renderFrame();
   albumAction = null;
   albumReady = false;
   collection.length = 0;

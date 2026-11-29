@@ -18,9 +18,35 @@ async function main() {
   let failUpload = false;
   let failDelete = false;
   let lastUpload;
+  let frame = null;
+  const frameCommands = [];
   const server = http.createServer((request, response) => {
     const json = (status, data) =>
       response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(data));
+    if (request.url === "/api/frame") {
+      return frame ? json(200, frame) : response.writeHead(404).end();
+    }
+    if (frame && request.method === "POST" && request.url.startsWith("/api/frame/")) {
+      if (request.headers["x-inkhibit-frame"] !== "1") return response.writeHead(403).end();
+      let body = "";
+      request.setEncoding("utf8");
+      request.on("data", (chunk) => { body += chunk; });
+      request.on("end", () => {
+        const action = request.url.split("/").at(-1);
+        frameCommands.push([action, body]);
+        if (action === "interval") frame.intervalSeconds = Number(body);
+        if (action === "next") {
+          frame.displayed = "2";
+          frame.canPrevious = true;
+        }
+        if (action === "previous") {
+          frame.displayed = "1";
+          frame.canPrevious = false;
+        }
+        response.writeHead(202).end();
+      });
+      return;
+    }
     if (request.url === "/api/album") {
       if (request.method === "GET") {
         if (failList) return response.writeHead(404).end();
@@ -84,6 +110,7 @@ async function main() {
     await page.locator("#gallery-feedback.error").waitFor();
     assert.match(await page.locator("#gallery-feedback").innerText(), /--album-root/);
     assert.equal(await page.locator("#collection-list-empty").isVisible(), false);
+    await page.getByText("Frame controls are unavailable on this server.").waitFor();
     failList = false;
     await refresh();
     assert.equal(await page.locator("#collection-pagination").isVisible(), false);
@@ -220,6 +247,7 @@ async function main() {
 
     await seed(49);
     await page.locator(".artwork-pick").last().click();
+    await page.locator(".slideshow-card summary").click();
     await page.clock.install();
     await page.locator("#slideshow-interval").selectOption("180");
     await page.locator("#slideshow-toggle").click();
@@ -285,9 +313,31 @@ async function main() {
     await page.getByRole("button", { name: "Enter your gallery" }).click();
     await page.locator(".collection-item.selected").waitFor();
     assert.equal(await page.locator(".collection-item.selected").getAttribute("data-artwork-id"), "9007199254740993");
+
+    frame = { ready: true, busy: false, error: false, canNext: true, canPrevious: false,
+      displayed: "1", intervalSeconds: 180, nextChange: null };
+    await page.locator("#logout").click();
+    await page.locator("#login-password").fill("demo-frame");
+    await page.getByRole("button", { name: "Enter your gallery" }).click();
+    await page.getByText("On the frame: Artwork 1.", { exact: true }).waitFor();
+    assert.equal(await page.locator("#frame-previous").isDisabled(), true);
+    await page.setViewportSize({ width: 320, height: 800 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    assert((await page.locator("#frame-next").boundingBox()).height >= 44);
+    await page.locator("#frame-next").click();
+    await page.getByText("On the frame: Artwork 2.", { exact: true }).waitFor();
+    await page.locator("#frame-previous").click();
+    await page.getByText("On the frame: Artwork 1.", { exact: true }).waitFor();
+    await page.locator("#frame-interval").fill("2");
+    await page.locator("#frame-save").click();
+    await page.locator("#frame-feedback.error").waitFor();
+    await page.locator("#frame-unit").selectOption("3600");
+    await page.locator("#frame-save").click();
+    await page.getByText("Interval: 2 hours.", { exact: true }).waitFor();
+    assert.deepEqual(frameCommands, [["next", ""], ["previous", ""], ["interval", "7200"]]);
     assert.deepEqual(errors, []);
     assert(methods.includes("POST") && methods.includes("DELETE"));
-    console.log("PASS: album loading, upload/export bytes, deletion, failures, large IDs, pagination, slideshow, mobile layouts, and reload.");
+    console.log("PASS: album flows, frame controls, large IDs, pagination, slideshow, mobile layouts, and reload.");
   } finally {
     if (browser) await browser.close();
     await new Promise((resolve) => server.close(resolve));

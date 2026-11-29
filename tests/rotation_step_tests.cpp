@@ -150,11 +150,11 @@ struct Harness {
         return result;
     }
 
-    Result step()
+    Result step(const album::RotationCommand& command = {})
     {
         events.clear();
         const auto all = callbacks();
-        return album::run_rotation_step(state, all, random, stop);
+        return album::run_rotation_step(state, all, random, stop, command);
     }
 
     void require_events(const std::vector<std::string>& expected) const
@@ -191,7 +191,7 @@ void first_start()
 
     // Deadline is measured from refresh completion, not selection.
     const auto expected = make_state(
-        {1, 2, 3}, {2, 3}, {1}, 0, start + refresh_duration + 1h);
+        {1, 2, 3}, {2, 3}, {1}, 0, start + refresh_duration + 3min);
     require_same(h.saves[1], expected);
     REQUIRE(h.state.rotation);
     require_same(*h.state.rotation, expected);
@@ -243,7 +243,7 @@ void waiting()
     h.require_events(concat({"list", "now"}, display_events(2)));
     REQUIRE(h.saves.size() == 1);
     require_same(h.saves[0], make_state(
-        {1, 2}, {}, {1, 2}, 1, start + 10min + refresh_duration + 1h));
+        {1, 2}, {}, {1, 2}, 1, start + 10min + refresh_duration + 3min));
 }
 
 void overdue()
@@ -277,7 +277,7 @@ void new_cycle()
     REQUIRE(h.saves.size() == 2);
     require_same(h.saves[0], make_state({1, 2}, {1, 2}, {1, 2}, 1, start - 1s));
     require_same(h.saves[1], make_state(
-        {1, 2}, {2}, {1, 2, 1}, 2, start + refresh_duration + 1h));
+        {1, 2}, {2}, {1, 2, 1}, 2, start + refresh_duration + 3min));
 }
 
 void shuffle_saved()
@@ -324,7 +324,7 @@ void forward_history()
     REQUIRE(h.step() == Result::displayed);
     h.require_events(concat({"load", "list", "now"}, display_events(2)));
     require_same(h.saves[0], make_state(
-        {1, 2, 3}, {3}, {1, 2}, 1, start + refresh_duration + 1h));
+        {1, 2, 3}, {3}, {1, 2}, 1, start + refresh_duration + 3min));
 }
 
 void empty_album()
@@ -342,7 +342,7 @@ void empty_album()
     h.require_events(concat({"list", "now", "save"}, display_events(7)));
     require_same(h.saves[0], make_state({7}, {7}, {}, std::nullopt, std::nullopt));
     require_same(h.saves[1], make_state(
-        {7}, {}, {7}, 0, start + refresh_duration + 1h));
+        {7}, {}, {7}, 0, start + refresh_duration + 3min));
 }
 
 void single_image()
@@ -412,6 +412,42 @@ void deleted_current()
     h.time += 2h;
     REQUIRE(h.step() == Result::idle);
     REQUIRE(h.displays.size() == 1);
+}
+
+void replacement()
+{
+    for (const bool observe_empty : {false, true}) {
+        Harness h;
+        h.stored = make_state({1}, {}, {1}, 0, start + 1h);
+        if (observe_empty) {
+            REQUIRE(h.step() == Result::idle);
+            // Also cover a restart after the worker saw an empty album.
+            h.state = {};
+        }
+        h.images = {2};
+        REQUIRE(h.step() == Result::displayed);
+        REQUIRE(h.displays == std::vector<album::ImageId>{2});
+        REQUIRE(h.step() == Result::idle);
+    }
+}
+
+void manual_commands()
+{
+    Harness h;
+    h.images = {1, 2};
+    h.stored = make_state({1, 2}, {2}, {1}, 0, start + 1h);
+    h.stored->settings.interval = 1h;
+    REQUIRE(h.step() == Result::waiting);
+    REQUIRE(h.state.rotation->settings.interval == 1h);
+    REQUIRE(h.step({std::nullopt, 10min}) == Result::waiting);
+    REQUIRE(h.stored->settings.interval == 10min);
+    REQUIRE(h.stored->next_change == start + 10min);
+    REQUIRE(h.displays.empty());
+    REQUIRE(h.step({album::RotationDirection::next, std::nullopt}) == Result::displayed);
+    REQUIRE(h.stored->next_change == start + refresh_duration + 10min);
+    REQUIRE(h.step({album::RotationDirection::previous, std::nullopt}) == Result::displayed);
+    REQUIRE(h.displays == (std::vector<album::ImageId>{2, 1}));
+    REQUIRE(h.step({album::RotationDirection::previous, std::nullopt}) == Result::waiting);
 }
 
 void save_before_display()
@@ -489,7 +525,7 @@ void save_after_display()
 
     // The refresh is recorded in memory; only the save is outstanding.
     const auto expected = make_state(
-        {1, 2}, {2}, {1}, 0, start + refresh_duration + 1h);
+        {1, 2}, {2}, {1}, 0, start + refresh_duration + 3min);
     require_same(*h.state.rotation, expected);
     REQUIRE(h.state.save_pending);
     REQUIRE(!h.state.completion_pending);
@@ -554,7 +590,7 @@ void clock_after_display()
     REQUIRE(!h.state.completion_pending);
     REQUIRE(!h.state.save_pending);
     REQUIRE(h.saves.size() == 1);
-    require_same(h.saves[0], make_state({1, 2}, {2}, {1}, 0, start + 10min + 1h));
+    require_same(h.saves[0], make_state({1, 2}, {2}, {1}, 0, start + 10min + 3min));
     REQUIRE(h.displays.size() == 1);
 
     // Completion is recorded before a pending flush honors shutdown.
@@ -764,6 +800,8 @@ int main(int argc, char** argv)
             {"single_image", single_image},
             {"reconcile", reconcile},
             {"deleted_current", deleted_current},
+            {"replacement", replacement},
+            {"manual_commands", manual_commands},
             {"save_before_display", save_before_display},
             {"display_failure", display_failure},
             {"save_after_display", save_after_display},
