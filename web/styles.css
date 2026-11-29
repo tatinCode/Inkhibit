@@ -176,6 +176,23 @@ canvas {
   height: 100%;
 }
 
+#preview.crop-enabled {
+  cursor: grab;
+  touch-action: none;
+}
+
+#preview.crop-dragging {
+  cursor: grabbing;
+}
+
+#preview:focus-visible {
+  outline-offset: -4px;
+}
+
+#reset-crop {
+  margin-top: 8px;
+}
+
 .empty-state {
   display: flex;
   flex-direction: column;

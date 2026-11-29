@@ -21,6 +21,8 @@ const dropzone = document.querySelector("#dropzone");
 const canvas = document.querySelector("#preview");
 const emptyState = document.querySelector("#empty-state");
 const fitSelect = document.querySelector("#fit");
+const cropHint = document.querySelector("#crop-hint");
+const resetCropButton = document.querySelector("#reset-crop");
 const ditherSelect = document.querySelector("#dither");
 const saveButton = document.querySelector("#save-preview");
 const feedback = document.querySelector("#feedback");
@@ -66,6 +68,13 @@ const processingContext = processingCanvas.getContext("2d", {
 });
 
 let sourceImage = null;
+// Crop positions and limits are measured in output-canvas pixels.
+let cropOffsetX = 0;
+let cropOffsetY = 0;
+let cropLimitX = 0;
+let cropLimitY = 0;
+let cropDrag = null;
+let cropFrame = null;
 let sourceName = "";
 let latestRequest = 0;
 let loadingImage = false;
@@ -93,6 +102,19 @@ function syncEditorControls() {
   fitSelect.disabled = !signedIn || loadingImage || !sourceImage;
   ditherSelect.disabled = fitSelect.disabled;
   chooseButton.disabled = !signedIn;
+
+  const canCrop = ready && (cropLimitX > 0 || cropLimitY > 0);
+  if (!canCrop) endCropDrag();
+  canvas.classList.toggle("crop-enabled", canCrop);
+  canvas.tabIndex = canCrop ? 0 : -1;
+  if (canCrop) {
+    canvas.setAttribute("aria-describedby", "crop-hint");
+  } else {
+    canvas.removeAttribute("aria-describedby");
+  }
+  cropHint.hidden = !canCrop;
+  resetCropButton.hidden = !canCrop;
+  resetCropButton.disabled = !canCrop;
 }
 
 function setFeedback(message, isError = false) {
@@ -174,10 +196,17 @@ function renderPreview() {
 
   const imageWidth = sourceImage.naturalWidth;
   const imageHeight = sourceImage.naturalHeight;
-  const scaleFunction = fitSelect.value === "cover" ? Math.max : Math.min;
+  const cropping = fitSelect.value === "cover";
+  const scaleFunction = cropping ? Math.max : Math.min;
   const scale = scaleFunction(WIDTH / imageWidth, HEIGHT / imageHeight);
   const drawWidth = imageWidth * scale;
   const drawHeight = imageHeight * scale;
+  const centerX = (WIDTH - drawWidth) / 2;
+  const centerY = (HEIGHT - drawHeight) / 2;
+  // Exactly one axis can overflow in cover mode. Compare aspect ratios using
+  // the integer dimensions so rounding can't enable a nearly zero drag range.
+  cropLimitX = cropping && imageWidth * HEIGHT > imageHeight * WIDTH ? -centerX : 0;
+  cropLimitY = cropping && imageWidth * HEIGHT < imageHeight * WIDTH ? -centerY : 0;
 
   // White also provides the background for transparent PNGs.
   processingContext.fillStyle = "#ffffff";
@@ -187,8 +216,8 @@ function renderPreview() {
 
   processingContext.drawImage(
     sourceImage,
-    (WIDTH - drawWidth) / 2,
-    (HEIGHT - drawHeight) / 2,
+    centerX + (cropping ? cropOffsetX : 0),
+    centerY + (cropping ? cropOffsetY : 0),
     drawWidth,
     drawHeight
   );
@@ -206,6 +235,36 @@ function renderPreview() {
   const treatment = useDithering ? "Dithered" : "Nearest color";
   artworkDetails.textContent =
     `${imageWidth} × ${imageHeight} original · ${treatment} · Six-color preview`;
+}
+
+function moveCrop(dx, dy) {
+  const x = Math.max(-cropLimitX, Math.min(cropLimitX, cropOffsetX + dx));
+  const y = Math.max(-cropLimitY, Math.min(cropLimitY, cropOffsetY + dy));
+  if (x === cropOffsetX && y === cropOffsetY) return;
+
+  cropOffsetX = x;
+  cropOffsetY = y;
+  if (cropFrame === null) {
+    cropFrame = window.requestAnimationFrame(() => {
+      cropFrame = null;
+      renderPreview();
+    });
+  }
+}
+
+function flushCropPreview() {
+  if (cropFrame === null) return;
+  window.cancelAnimationFrame(cropFrame);
+  cropFrame = null;
+  renderPreview();
+}
+
+function endCropDrag() {
+  if (cropDrag === null) return;
+  const { id } = cropDrag;
+  cropDrag = null;
+  canvas.classList.remove("crop-dragging");
+  if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
 }
 
 async function loadFile(file) {
@@ -248,6 +307,8 @@ async function loadFile(file) {
     }
 
     sourceImage = image;
+    cropOffsetX = 0;
+    cropOffsetY = 0;
     sourceName = file.name.replace(/\.[^.]+$/, "") || "Artwork";
     artworkName.textContent = sourceName;
 
@@ -306,11 +367,68 @@ dropzone.addEventListener("drop", (event) => {
   void loadFile(files[0]);
 });
 
-fitSelect.addEventListener("change", renderPreview);
+fitSelect.addEventListener("change", () => {
+  endCropDrag();
+  renderPreview();
+});
 ditherSelect.addEventListener("change", renderPreview);
+
+canvas.addEventListener("pointerdown", (event) => {
+  if (!canvas.classList.contains("crop-enabled") || cropDrag !== null || event.button !== 0) return;
+  canvas.setPointerCapture(event.pointerId);
+  cropDrag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+  canvas.classList.add("crop-dragging");
+});
+
+function trackCropDrag(event) {
+  if (cropDrag?.id !== event.pointerId) return;
+  const { width, height } = canvas.getBoundingClientRect();
+  if (width > 0 && height > 0) {
+    moveCrop(
+      (event.clientX - cropDrag.x) * WIDTH / width,
+      (event.clientY - cropDrag.y) * HEIGHT / height
+    );
+  }
+  cropDrag.x = event.clientX;
+  cropDrag.y = event.clientY;
+}
+
+canvas.addEventListener("pointermove", trackCropDrag);
+canvas.addEventListener("pointerup", (event) => {
+  if (cropDrag?.id !== event.pointerId) return;
+  trackCropDrag(event);
+  endCropDrag();
+  flushCropPreview();
+});
+for (const eventName of ["pointercancel", "lostpointercapture"]) {
+  canvas.addEventListener(eventName, (event) => {
+    if (cropDrag?.id === event.pointerId) endCropDrag();
+  });
+}
+
+canvas.addEventListener("keydown", (event) => {
+  if (!canvas.classList.contains("crop-enabled")) return;
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  const step = event.shiftKey ? 1 : 10;
+  switch (event.key) {
+    case "ArrowLeft": moveCrop(-step, 0); break;
+    case "ArrowRight": moveCrop(step, 0); break;
+    case "ArrowUp": moveCrop(0, -step); break;
+    case "ArrowDown": moveCrop(0, step); break;
+    default: return;
+  }
+  event.preventDefault();
+});
+
+resetCropButton.addEventListener("click", () => {
+  endCropDrag();
+  moveCrop(-cropOffsetX, -cropOffsetY);
+  flushCropPreview();
+});
 
 saveButton.addEventListener("click", () => {
   if (!signedIn || !previewReady || loadingImage) return;
+  flushCropPreview();
 
   const filename = sourceName.replace(/[^a-z0-9_-]/gi, "-");
   const currentSession = sessionVersion;
@@ -355,6 +473,8 @@ logoutButton.addEventListener("click", () => {
   sessionVersion++;
   latestRequest++;
   loadingImage = false;
+  if (cropFrame !== null) window.cancelAnimationFrame(cropFrame);
+  cropFrame = null;
   sourceImage = null;
   sourceName = "";
   previewReady = false;
@@ -642,6 +762,7 @@ deleteDialog.addEventListener("close", () => {
 
 addButton.addEventListener("click", () => {
   if (!signedIn || !previewReady || loadingImage || addingArtwork) return;
+  flushCropPreview();
 
   addingArtwork = true;
   syncEditorControls();

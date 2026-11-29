@@ -202,6 +202,7 @@
                 width="600"
                 height="400"
                 aria-label="Processed six-color artwork preview"
+                tabindex="-1"
                 hidden
               >
                 Your browser needs canvas support to preview artwork.
@@ -226,6 +227,9 @@
           <span class="edition">INKHIBIT / 001</span>
         </div>
 
+        <p id="crop-hint" class="preview-note" hidden>
+          Drag the preview to reposition the image, or focus it and use the arrow keys.
+        </p>
         <p class="preview-note">
           Simulated six-color preview. Physical e-ink colors will differ.
         </p>
@@ -264,6 +268,9 @@
             <option value="cover">Fill frame — crop edges</option>
             <option value="contain">Fit image — preserve edges</option>
           </select>
+          <button id="reset-crop" type="button" class="button secondary" hidden disabled>
+            Reset crop
+          </button>
 
           <label for="dither">Color treatment</label>
           <select id="dither">
