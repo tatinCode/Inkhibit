@@ -4,6 +4,7 @@ const WIDTH = 600;
 const HEIGHT = 400;
 const MAX_BYTES = 20 * 1024 * 1024;
 const MAX_PIXELS = 24_000_000;
+const ALBUM_URL = "/api/album";
 
 // Approximate preview colors, not calibrated measurements of the panel.
 const PALETTE = [
@@ -43,6 +44,7 @@ const collectionListEmpty = document.querySelector("#collection-list-empty");
 const collectionName = document.querySelector("#collection-current-name");
 const collectionDetails = document.querySelector("#collection-current-details");
 const galleryFeedback = document.querySelector("#gallery-feedback");
+const refreshAlbumButton = document.querySelector("#refresh-album");
 const slideshowButton = document.querySelector("#slideshow-toggle");
 const slideshowInterval = document.querySelector("#slideshow-interval");
 const slideshowStatus = document.querySelector("#slideshow-status");
@@ -83,26 +85,32 @@ let sourceName = "";
 let latestRequest = 0;
 let loadingImage = false;
 let previewReady = false;
-let addingArtwork = false;
+let albumAction = null;
+let albumReady = false;
 let signedIn = false;
 let sessionVersion = 0;
-let nextArtworkId = 1;
 let selectedArtworkId = null;
 let pendingDeleteId = null;
 let slideshowTimer = null;
 let nextChangeAt = 0;
 let collectionPage = 1;
 
-// Processed snapshots only: originals are not retained in the demo collection.
-// Reloading clears the collection. This will be replaced by the C++ backend.
+// The server owns the album. This is a browser snapshot of its IDs.
 const collection = [];
 const ARTWORKS_PER_PAGE = 24;
 
 function syncEditorControls() {
   const ready = signedIn && previewReady && !loadingImage;
+  const canEditAlbum = signedIn && albumReady && albumAction === null;
   saveButton.disabled = !ready;
-  addButton.disabled = !ready || addingArtwork;
-  addButton.textContent = addingArtwork ? "Adding artwork…" : "Add to gallery ＋";
+  addButton.disabled = !ready || !canEditAlbum;
+  addButton.textContent = albumAction === "upload" ? "Adding artwork…" : "Add to gallery ＋";
+  refreshAlbumButton.disabled = !signedIn || albumAction !== null;
+  logoutButton.disabled = albumAction === "upload" || albumAction === "delete";
+  collectionGrid.setAttribute("aria-busy", String(albumAction !== null));
+  for (const button of collectionGrid.querySelectorAll(".delete-artwork")) {
+    button.disabled = !canEditAlbum;
+  }
   fitSelect.disabled = !signedIn || loadingImage || !sourceImage;
   ditherSelect.disabled = fitSelect.disabled;
   chooseButton.disabled = !signedIn;
@@ -127,6 +135,74 @@ function setFeedback(message, isError = false) {
   feedback.textContent = message;
   feedback.classList.toggle("error", isError);
 }
+
+function setGalleryFeedback(message, isError = false) {
+  galleryFeedback.textContent = message;
+  galleryFeedback.classList.toggle("error", isError);
+}
+
+function isAlbumId(id) {
+  return typeof id === "string" && /^[1-9][0-9]{0,19}$/.test(id)
+    && (id.length < 20 || id <= "18446744073709551615");
+}
+
+function albumArtwork(id) {
+  return { id, name: `Artwork ${id}`, url: `${ALBUM_URL}/${id}` };
+}
+
+function albumRequest(url, options = {}) {
+  return fetch(url, { cache: "no-store", signal: AbortSignal.timeout(15000), ...options });
+}
+
+function albumError(response, action) {
+  if (response.status === 403) return "Album access was refused. Open the gallery at an address printed by the server.";
+  if (response.status === 404 && action !== "remove") {
+    return "The album is unavailable. Start inkhibit-server with --album-root to use the gallery.";
+  }
+  if (response.status === 404) return "This artwork is no longer in the album. Refresh the album to see the latest list.";
+  if (response.status === 413) return "The processed PNG exceeds the 2 MiB upload limit.";
+  if (response.status === 400 || response.status === 415) return "The server did not accept this image. Try preparing it again.";
+  return `Could not ${action}. The server returned HTTP ${response.status}.`;
+}
+
+async function loadAlbum() {
+  if (!signedIn || albumAction !== null) return;
+  const currentSession = sessionVersion;
+  albumAction = "load";
+  setGalleryFeedback("Loading the album…");
+  syncEditorControls();
+  try {
+    const response = await albumRequest(ALBUM_URL);
+    if (!response.ok) throw new Error(albumError(response, "load the album"));
+    const data = await response.json().catch(() => null);
+    const ids = data?.images;
+    if (!Array.isArray(ids) || !ids.every(isAlbumId) || new Set(ids).size !== ids.length) {
+      throw new Error("The server returned an invalid album list.");
+    }
+    if (currentSession !== sessionVersion) return;
+    collection.length = 0;
+    for (const id of ids) collection.push(albumArtwork(id));
+    if (!ids.includes(selectedArtworkId)) selectedArtworkId = ids[0] ?? null;
+    if (collectionPreview.complete && !collectionPreview.naturalWidth) {
+      collectionPreview.removeAttribute("src");
+    }
+    albumReady = true;
+    setGalleryFeedback("Album loaded.");
+  } catch (error) {
+    if (currentSession !== sessionVersion) return;
+    albumReady = false;
+    setGalleryFeedback(error instanceof TypeError || error.name === "TimeoutError"
+      ? "Could not reach the album. Use Refresh album to try again."
+      : error.message, true);
+  } finally {
+    if (currentSession === sessionVersion) {
+      albumAction = null;
+      renderCollection();
+    }
+  }
+}
+
+refreshAlbumButton.addEventListener("click", () => void loadAlbum());
 
 function nearestColor(red, green, blue) {
   let closest = PALETTE[0];
@@ -497,7 +573,7 @@ saveButton.addEventListener("click", () => {
   }, "image/png");
 });
 
-// Demo session: no password verification, persistence, or server requests.
+// This form only unlocks the UI. Its credentials are never sent to the server.
 loginForm.addEventListener("submit", (event) => {
   event.preventDefault();
   signedIn = true;
@@ -505,14 +581,20 @@ loginForm.addEventListener("submit", (event) => {
   loginForm.reset();
   loginScreen.hidden = true;
   document.body.classList.remove("locked");
-  syncEditorControls();
+  void loadAlbum();
   logoutButton.focus({ preventScroll: true });
   window.scrollTo(0, 0);
 });
 
 logoutButton.addEventListener("click", () => {
+  if (logoutButton.disabled) return;
   signedIn = false;
   sessionVersion++;
+  albumAction = null;
+  albumReady = false;
+  collection.length = 0;
+  collectionPage = 1;
+  selectedArtworkId = null;
   latestRequest++;
   loadingImage = false;
   if (cropFrame !== null) window.cancelAnimationFrame(cropFrame);
@@ -527,9 +609,9 @@ logoutButton.addEventListener("click", () => {
   processingContext.clearRect(0, 0, WIDTH, HEIGHT);
   artworkName.textContent = "Untitled, for now";
   artworkDetails.textContent = "Your artwork will appear here.";
-  setFeedback("Images stay in your browser.");
-  galleryFeedback.textContent = "";
-  syncEditorControls();
+  setFeedback("Originals stay in your browser. Only the processed PNG is uploaded.");
+  setGalleryFeedback("");
+  renderCollection();
   document.body.classList.add("locked");
   loginScreen.hidden = false;
   document.querySelector("#login-name").focus();
@@ -577,21 +659,29 @@ function updateSelection() {
     }
     collectionPreview.alt = `Six-color preview of ${selected.name}`;
     collectionName.textContent = selected.name;
-    collectionDetails.textContent = `${selected.treatment} · ${selected.placement} · Browser preview`;
+    collectionDetails.textContent = "Saved to the album · Browser preview";
   } else {
     collectionPreview.removeAttribute("src");
     collectionPreview.alt = "";
     collectionName.textContent = "A space for something beautiful";
-    collectionDetails.textContent = "Your collection is waiting to begin.";
+    collectionDetails.textContent = albumReady
+      ? "Your collection is waiting to begin."
+      : "The album has not been loaded.";
   }
 
   for (const card of collectionGrid.children) {
-    const isSelected = Number(card.dataset.artworkId) === selectedArtworkId;
+    const isSelected = card.dataset.artworkId === selectedArtworkId;
     card.classList.toggle("selected", isSelected);
     card.querySelector(".artwork-pick").setAttribute("aria-pressed", String(isSelected));
-    card.querySelector(".selection-label").textContent = isSelected ? "On the wall" : "In collection";
+    card.querySelector(".selection-label").textContent = isSelected ? "Previewing" : "In collection";
   }
 }
+
+collectionPreview.addEventListener("error", () => {
+  if (collectionPreview.hasAttribute("src")) {
+    collectionDetails.textContent = "Could not load this preview. Refresh the album to check whether it is still available.";
+  }
+});
 
 function selectArtwork(id) {
   if (!signedIn || !collection.some((artwork) => artwork.id === id)) return;
@@ -607,12 +697,12 @@ function selectArtwork(id) {
 
 function requestDelete(id) {
   const artwork = collection.find((item) => item.id === id);
-  if (!signedIn || !artwork) return;
+  if (!signedIn || !albumReady || albumAction !== null || !artwork) return;
 
   // Keep the artwork and confirmation stable while the dialog is open.
   pauseSlideshow();
   pendingDeleteId = id;
-  deleteDescription.textContent = `“${artwork.name}” will be removed from this demo collection. Your original file will not be changed.`;
+  deleteDescription.textContent = `“${artwork.name}” will be removed from the server album. Your original file will not be changed.`;
   deleteDialog.returnValue = "cancel";
   deleteDialog.showModal();
 }
@@ -729,7 +819,7 @@ pageJumpForm.addEventListener("submit", (event) => {
 function renderCollection() {
   collectionPage = Math.max(1, Math.min(collectionPage, collectionPageCount()));
   collectionCount.textContent = `${collection.length} artwork${collection.length === 1 ? "" : "s"}`;
-  collectionListEmpty.hidden = collection.length > 0;
+  collectionListEmpty.hidden = !albumReady || collection.length > 0;
   collectionGrid.replaceChildren();
 
   const start = (collectionPage - 1) * ARTWORKS_PER_PAGE;
@@ -780,64 +870,85 @@ function renderCollection() {
   syncEditorControls();
 }
 
-deleteDialog.addEventListener("close", () => {
+deleteDialog.addEventListener("close", async () => {
   const id = pendingDeleteId;
   pendingDeleteId = null;
-  if (!signedIn || deleteDialog.returnValue !== "delete") return;
+  if (!signedIn || !albumReady || albumAction !== null || deleteDialog.returnValue !== "delete") return;
 
   const index = collection.findIndex((artwork) => artwork.id === id);
   if (index === -1) return;
 
-  const [removed] = collection.splice(index, 1);
-  if (selectedArtworkId === id) {
-    selectedArtworkId = collection[Math.min(index, collection.length - 1)]?.id ?? null;
+  const artwork = collection[index];
+  albumAction = "delete";
+  syncEditorControls();
+  setGalleryFeedback(`Removing ${artwork.name}…`);
+
+  try {
+    const response = await albumRequest(artwork.url, { method: "DELETE" });
+    if (response.status !== 204) throw new Error(albumError(response, "remove"));
+
+    collection.splice(index, 1);
+    if (selectedArtworkId === id) {
+      selectedArtworkId = collection[Math.min(index, collection.length - 1)]?.id ?? null;
+    }
+    const restoreFocus = document.activeElement === document.body
+      || collectionGrid.contains(document.activeElement);
+    renderCollection();
+    setGalleryFeedback(`${artwork.name} removed from the album.`);
+    if (restoreFocus) {
+      (collectionGrid.querySelector(".artwork-pick") || chooseButton).focus({ preventScroll: true });
+    }
+  } catch (error) {
+    setGalleryFeedback(error instanceof TypeError || error.name === "TimeoutError"
+      ? "Could not confirm removal. Refresh the album before trying again."
+      : error.message, true);
+  } finally {
+    albumAction = null;
+    syncEditorControls();
   }
-
-  renderCollection();
-  URL.revokeObjectURL(removed.url);
-  galleryFeedback.textContent = `“${removed.name}” removed from the demo collection.`;
-
-  // The dialog's original trigger was replaced when rebuilding the grid.
-  const nextButton = collectionGrid.querySelector(".artwork-pick");
-  (nextButton || chooseButton).focus({ preventScroll: true });
 });
 
-addButton.addEventListener("click", () => {
-  if (!signedIn || !previewReady || loadingImage || addingArtwork) return;
+addButton.addEventListener("click", async () => {
+  if (addButton.disabled) return;
   flushCropPreview();
 
-  addingArtwork = true;
+  albumAction = "upload";
   syncEditorControls();
-  const name = sourceName;
-  const currentSession = sessionVersion;
-  const treatment = ditherSelect.value === "none" ? "Nearest color" : "Floyd–Steinberg";
-  const placement = fitSelect.value === "cover" ? "Cropped to fill" : "Fit to frame";
+  setFeedback("Uploading the processed PNG…");
+  setGalleryFeedback("Uploading artwork…");
+  try {
+    const png = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!png) throw new Error("Could not prepare a PNG. Please try again.");
 
-  canvas.toBlob((blob) => {
-    addingArtwork = false;
-    syncEditorControls();
-    if (!signedIn || currentSession !== sessionVersion) return;
-    if (!blob) {
-      setFeedback("Could not save this artwork. Please try again.", true);
-      return;
+    const response = await albumRequest(ALBUM_URL, {
+      method: "POST",
+      headers: { "Content-Type": "image/png" },
+      body: png,
+    });
+    if (response.status !== 201) throw new Error(albumError(response, "save the artwork"));
+    const data = await response.json().catch(() => null);
+    if (!isAlbumId(data?.id) || collection.some((artwork) => artwork.id === data.id)) {
+      throw new Error("The server returned an unexpected image ID. Refresh the album before uploading again.");
     }
 
-    const artwork = {
-      id: nextArtworkId++,
-      name,
-      treatment,
-      placement,
-      url: URL.createObjectURL(blob),
-    };
-
+    const artwork = albumArtwork(data.id);
     collection.push(artwork);
     if (selectedArtworkId === null) selectedArtworkId = artwork.id;
-    // Reveal the new snapshot without changing the exhibited artwork or slideshow.
+    // Reveal the new artwork without changing the selected browser preview.
     collectionPage = collectionPageCount();
     renderCollection();
-    setFeedback(`“${name}” added to your gallery. Prepare another piece or explore your collection above.`);
-    galleryFeedback.textContent = `“${name}” added to the demo collection.`;
-  }, "image/png");
+    setFeedback(`${artwork.name} added to the album.`);
+    setGalleryFeedback(`${artwork.name} added to the album.`);
+  } catch (error) {
+    const message = error instanceof TypeError || error.name === "TimeoutError"
+      ? "Could not confirm the upload. Refresh the album before uploading again."
+      : error.message;
+    setFeedback(message, true);
+    setGalleryFeedback(message, true);
+  } finally {
+    albumAction = null;
+    syncEditorControls();
+  }
 });
 
 slideshowButton.addEventListener("click", () => {

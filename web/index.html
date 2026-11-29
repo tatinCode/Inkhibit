@@ -65,7 +65,7 @@
         <a href="#editor-title">Add artwork</a>
       </nav>
       <div class="header-actions">
-        <span class="badge"><span class="status-dot" aria-hidden="true"></span> Browser demo</span>
+        <span class="badge"><span class="status-dot" aria-hidden="true"></span> No authentication</span>
       <button id="logout" type="button" class="button secondary">
           Log out
       </button>
@@ -87,8 +87,8 @@
     <section class="collection-panel" aria-labelledby="collection-title">
       <div class="section-heading">
         <div>
-          <p class="eyebrow">01 / On the wall</p>
-          <h2 id="collection-title">Your current exhibition</h2>
+          <p class="eyebrow">01 / Your gallery</p>
+          <h2 id="collection-title">Your album</h2>
         </div>
         <span id="collection-count" class="badge">0 artworks</span>
       </div>
@@ -139,17 +139,15 @@
           <section class="card device-card">
             <div class="device-heading">
               <h2>Your frame</h2>
-              <span class="device-status"><span aria-hidden="true"></span> Not connected</span>
             </div>
-            <p class="muted">Your gallery lives in this browser tab for now. Frame connectivity comes later.</p>
-            <button type="button" class="button secondary" disabled>Display on frame</button>
+            <p class="muted">On the Pi, the server rotates this album on the panel. Selecting an artwork here only changes the browser preview.</p>
           </section>
         </aside>
       </div>
 
       <div class="collection-list-heading">
         <h3>The collection</h3>
-        <span class="muted">Select a piece to preview it</span>
+        <button id="refresh-album" type="button" class="button secondary" disabled>Refresh album</button>
       </div>
       <div id="collection-grid" class="collection-grid" aria-label="Artwork collection"></div>
       <p id="collection-list-empty" class="collection-list-empty">Nothing here just yet. Your next favorite is a few clicks away.</p>
@@ -176,7 +174,7 @@
         </form>
       </div>
       <p id="gallery-feedback" class="feedback" role="status" aria-live="polite"></p>
-      <p class="preview-note">Demo collection · 24 artworks per page · Limited by browser memory · Reloading this page clears your images.</p>
+      <p class="preview-note">Saved on the server · 24 artworks per page</p>
     </section>
 
     <section class="editor-section" aria-labelledby="editor-title">
@@ -255,7 +253,7 @@
           </div>
 
           <p id="feedback" class="feedback" role="status" aria-live="polite">
-            Images stay in your browser.
+            Originals stay in your browser. Only the processed PNG is uploaded.
           </p>
         </section>
 

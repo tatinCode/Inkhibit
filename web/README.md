@@ -1,24 +1,17 @@
-# Inkhibit frontend prototype
+# Inkhibit browser gallery
 
-From the repository root, serve the frontend with Python:
+From the repository root, run a built server with an album directory outside
+`web/`:
 
 ```sh
-python -m http.server 8080 --bind 127.0.0.1 --directory web
+./build-tests/inkhibit-server --bind 127.0.0.1 --album-root ./build-tests/dev-album
 ```
 
-Open <http://127.0.0.1:8080>. No npm install or frontend build is needed.
+Open <http://127.0.0.1:8080>. No npm install or frontend build is needed. For
+Pi setup and LAN access, see [Serve the web gallery](../README.md#serve-the-web-gallery).
 
-After a CMake build, `inkhibit-server` can serve the same files. It is
-reachable from other devices on your network; see
-[Serve the web gallery](../README.md#serve-the-web-gallery).
-
-The optional [persistent album API](../README.md#persistent-album-api) is used
-from the command line for now. On the Pi, images uploaded there rotate on the
-panel automatically; see [Timed album rotation](../README.md#timed-album-rotation).
-This prototype still stores its gallery in the browser; it does not upload to
-the server album, and its slideshow never changes the panel. To show an
-artwork on the frame, download its processed PNG, copy it to the Pi, and upload
-it with `curl`.
+With static hosting or without `--album-root`, you can still prepare and
+download previews, but the server album is unavailable.
 
 ## Try the gallery
 
@@ -29,10 +22,11 @@ it with `curl`.
    the image. You can also Tab to the preview and use the arrow keys (hold Shift
    for finer adjustments). **Reset crop** restores 1× and centers the image, as
    does choosing a new file. Use **Fit image** to show the entire original.
-4. Add the processed snapshot to the gallery, or download its preview as a PNG.
+4. Click **Add to gallery** to upload the processed PNG, or **Save preview** to
+   download it. Use **Refresh album** to reload after changes from another tab.
 5. Add a second artwork to enable the browser slideshow (3, 5, or 10 minutes).
-6. Select thumbnails to change the exhibited piece. Use Remove to open a
-   confirmation dialog; Escape cancels it.
+6. Select thumbnails to change the browser preview. Use **Remove** to delete
+   an image from the server album; Escape cancels the confirmation dialog.
 
 The collection displays **24 processed snapshots per page**. Use First,
 Previous, numbered shortcuts, Next, and Last to browse, or enter any valid page
@@ -44,28 +38,23 @@ New artwork opens the last page; deleting the last artwork on a page moves back
 when necessary. Browsing pages does not change the exhibited artwork or stop
 the slideshow, which always rotates through the entire collection.
 
-There is no fixed artwork-count cap, but all snapshots still use browser memory.
-Pagination limits rendered thumbnails, not total image storage. Changing editor
+The server stores only processed PNGs and their IDs, so the gallery labels them
+`Artwork <id>` rather than using original filenames. Changing editor
 settings does not change existing gallery items. The preview colors are
 approximate, not calibrated representations of the physical panel.
 
 ## Prototype boundaries
 
 - **The login is not authentication.** No password is checked, stored, or sent.
-  This static frontend must not be used as an access-control boundary.
-- Images remain in this tab's memory; there is no upload endpoint or persistence.
-  Reloading clears the collection. Logging out hides the dashboard, clears the
-  editor, and pauses the slideshow, but keeps the tab's collection in memory.
-- Slideshow changes affect the browser only. There are no hardware commands,
-  and the physical display button is disabled.
-- The interval selector cannot choose less than 180 seconds. Future C++ backend
-  code must independently enforce hardware refresh limits across clients and
-  restarts; browser controls are not a safety mechanism.
+  Use only on a trusted network and do not expose the server to the internet.
+- Logging out clears the editor and stops the browser slideshow. The album
+  stays on disk and loads again the next time the gallery is opened.
+- The slideshow changes only the browser preview. The Pi server manages
+  [panel rotation](../README.md#timed-album-rotation) independently.
 - Image decoding is delegated to the browser. The pixel limit is checked after
   decoding and is not a strict limit on decoder memory use.
 
-Real authentication, gallery storage, upload validation, device state, and
-slideshow scheduling will be implemented in the C++ backend later.
+Authentication, frame status, and panel rotation controls are planned.
 
 ## Optional browser regression tests
 
@@ -79,7 +68,7 @@ node /tmp/opencode/inkhibit-ui-tests/node_modules/playwright/cli.js install chro
 NODE_PATH=/tmp/opencode/inkhibit-ui-tests/node_modules node web/tests/pagination.cjs
 ```
 
-The test starts and stops its own local static server. It checks page
-boundaries, shortcuts, manual jumps and invalid input, adding across page
-boundaries, deletion, full-collection slideshow playback, and mobile layouts.
-It uses synthetic images and never contacts physical hardware.
+The test starts its own local server with a mock album API. It covers listing,
+upload bytes, deletion, API errors, large IDs, pagination, browser slideshow
+playback, and mobile layouts. It never contacts physical hardware. To use an
+existing Chromium binary, set `INKHIBIT_CHROMIUM` to its path.

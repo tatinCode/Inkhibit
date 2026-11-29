@@ -12,7 +12,46 @@ async function main() {
     ["/styles.css", ["styles.css", "text/css"]],
     ["/app.js", ["app.js", "text/javascript"]],
   ]);
+  const album = new Map();
+  let nextId = 1n;
+  let failList = false;
+  let failUpload = false;
+  let failDelete = false;
+  let lastUpload;
   const server = http.createServer((request, response) => {
+    const json = (status, data) =>
+      response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(data));
+    if (request.url === "/api/album") {
+      if (request.method === "GET") {
+        if (failList) return response.writeHead(404).end();
+        return json(200, { images: [...album.keys()] });
+      }
+      if (request.method === "POST") {
+        const chunks = [];
+        request.on("data", (chunk) => chunks.push(chunk));
+        request.on("end", () => {
+          if (failUpload) return response.writeHead(500).end();
+          const id = String(nextId++);
+          lastUpload = { type: request.headers["content-type"], body: Buffer.concat(chunks) };
+          album.set(id, lastUpload.body);
+          json(201, { id });
+        });
+        return;
+      }
+    }
+    const image = /^\/api\/album\/([1-9][0-9]*)$/.exec(request.url);
+    if (image) {
+      const id = image[1];
+      if (!album.has(id)) return response.writeHead(404).end();
+      if (request.method === "DELETE") {
+        if (failDelete) return response.writeHead(500).end();
+        album.delete(id);
+        return response.writeHead(204).end();
+      }
+      if (request.method === "GET") {
+        return response.writeHead(200, { "Content-Type": "image/png" }).end(album.get(id));
+      }
+    }
     const file = files.get(request.url);
     if (!file) {
       response.writeHead(404).end();
@@ -25,44 +64,50 @@ async function main() {
   let browser;
 
   try {
-    browser = await chromium.launch({ headless: true });
+    browser = await chromium.launch({
+      headless: true,
+      executablePath: process.env.INKHIBIT_CHROMIUM,
+    });
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     const errors = [];
     const methods = [];
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("request", (request) => methods.push(request.method()));
+    async function refresh() {
+      await page.locator("#refresh-album").click();
+      await page.waitForFunction(() => !document.querySelector("#refresh-album").disabled);
+    }
+    failList = true;
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
     await page.locator("#login-password").fill("demo-only");
     await page.getByRole("button", { name: "Enter your gallery" }).click();
+    await page.locator("#gallery-feedback.error").waitFor();
+    assert.match(await page.locator("#gallery-feedback").innerText(), /--album-root/);
+    assert.equal(await page.locator("#collection-list-empty").isVisible(), false);
+    failList = false;
+    await refresh();
     assert.equal(await page.locator("#collection-pagination").isVisible(), false);
 
-    // Tiny processed images make large-collection tests inexpensive. Use real
-    // browser blobs and the production renderer, not a separate pagination model.
+    // Serve tiny PNGs so the large-album cases can exercise real image loads.
+    const tinyPng = Buffer.from(await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 60;
+      canvas.height = 40;
+      const context = canvas.getContext("2d");
+      context.fillStyle = "#52745a";
+      context.fillRect(0, 0, 60, 40);
+      return canvas.toDataURL().split(",")[1];
+    }), "base64");
     async function seed(count) {
-      await page.evaluate(async (count) => {
+      album.clear();
+      for (let id = 1; id <= count; id++) album.set(String(id), tinyPng);
+      nextId = BigInt(count) + 1n;
+      await page.evaluate(() => {
         pauseSlideshow();
-        for (const artwork of collection.splice(0)) URL.revokeObjectURL(artwork.url);
-        const canvas = document.createElement("canvas");
-        canvas.width = 60;
-        canvas.height = 40;
-        const context = canvas.getContext("2d");
-        context.fillStyle = "#52745a";
-        context.fillRect(0, 0, 60, 40);
-        const blob = await new Promise((resolve) => canvas.toBlob(resolve));
-        for (let id = 1; id <= count; id++) {
-          collection.push({
-            id,
-            name: `Artwork ${id}`,
-            treatment: "Nearest color",
-            placement: "Fit to frame",
-            url: URL.createObjectURL(blob),
-          });
-        }
-        nextArtworkId = count + 1;
-        selectedArtworkId = count ? 1 : null;
+        selectedArtworkId = null;
         collectionPage = 1;
-        renderCollection();
-      }, count);
+      });
+      await refresh();
     }
 
     async function assertPage(current, total, artworks, visible) {
@@ -132,19 +177,19 @@ async function main() {
     assert.equal(await page.locator("#collection-current-name").innerText(), "Artwork 2401");
 
     // Real add/export path: exceed the former 30-item cap and cross a page boundary.
-    const png = await page.locator("#collection-preview").evaluate((image) => {
-      const canvas = document.createElement("canvas");
-      canvas.width = 60;
-      canvas.height = 40;
-      canvas.getContext("2d").fillRect(0, 0, 60, 40);
-      return canvas.toDataURL().split(",")[1];
-    });
     await page.locator("#file-input").setInputFiles({
       name: "New artwork.png",
       mimeType: "image/png",
-      buffer: Buffer.from(png, "base64"),
+      buffer: tinyPng,
     });
     await page.waitForFunction(() => !document.querySelector("#add-to-gallery").disabled);
+    failUpload = true;
+    await page.locator("#add-to-gallery").click();
+    await page.locator("#gallery-feedback.error").waitFor();
+    assert.match(await page.locator("#gallery-feedback").innerText(), /HTTP 500/);
+    assert.equal(album.size, 2401);
+    assert.equal(await page.locator("#collection-count").innerText(), "2401 artworks");
+    failUpload = false;
     for (const before of [30, 48]) {
       await seed(before);
       await page.locator("#add-to-gallery").click();
@@ -152,11 +197,21 @@ async function main() {
       await assertPage(Math.ceil((before + 1) / 24), Math.ceil((before + 1) / 24), before + 1, (before % 24) + 1);
       assert.equal(await page.locator("#collection-current-name").innerText(), "Artwork 1");
     }
+    assert.equal(lastUpload.type, "image/png");
+    const preview = await page.locator("#preview").evaluate((canvas) => canvas.toDataURL().split(",")[1]);
+    assert.deepEqual(lastUpload.body, Buffer.from(preview, "base64"));
 
     // Cancel preserves the collection; deleting the sole item on page 3 clamps to 2.
     await page.locator(".delete-artwork").click();
     await page.locator("#cancel-delete").click();
     await assertPage(3, 3, 49, 1);
+    failDelete = true;
+    await page.locator(".delete-artwork").click();
+    await page.locator("#confirm-delete").click();
+    await page.locator("#gallery-feedback.error").waitFor();
+    assert.equal(album.has("49"), true);
+    await assertPage(3, 3, 49, 1);
+    failDelete = false;
     await page.locator(".delete-artwork").click();
     await page.locator("#confirm-delete").click();
     await page.waitForFunction(() => collection.length === 48);
@@ -217,12 +272,22 @@ async function main() {
     assert.equal(await page.locator("main").isVisible(), false);
     await page.locator("#login-password").fill("demo-again");
     await page.getByRole("button", { name: "Enter your gallery" }).click();
-    await assertPage(51, 101, 2401, 24);
+    await page.locator("#collection-pagination").waitFor();
+    await assertPage(1, 101, 2401, 24);
+    album.clear();
+    album.set("9007199254740993", tinyPng);
+    await refresh();
+    assert.equal(await page.locator(".collection-item.selected").getAttribute("data-artwork-id"), "9007199254740993");
+    assert.equal(await page.locator("#collection-preview").getAttribute("src"), "/api/album/9007199254740993");
     await page.reload();
     assert.equal(await page.locator("#login-screen").isVisible(), true);
+    await page.locator("#login-password").fill("demo-only");
+    await page.getByRole("button", { name: "Enter your gallery" }).click();
+    await page.locator(".collection-item.selected").waitFor();
+    assert.equal(await page.locator(".collection-item.selected").getAttribute("data-artwork-id"), "9007199254740993");
     assert.deepEqual(errors, []);
-    assert(methods.every((method) => method === "GET"));
-    console.log("PASS: pagination boundaries, shortcuts, jumps, invalid input, adding, deletion, full-collection slideshow, mobile layouts, logout, and reload.");
+    assert(methods.includes("POST") && methods.includes("DELETE"));
+    console.log("PASS: album loading, upload/export bytes, deletion, failures, large IDs, pagination, slideshow, mobile layouts, and reload.");
   } finally {
     if (browser) await browser.close();
     await new Promise((resolve) => server.close(resolve));

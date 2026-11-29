@@ -15,21 +15,19 @@ Spectra 6**, using the model-specific `EPD_4in0e` driver.
   180-second cooldown. A process lock prevents concurrent updates.
 - `inkhibit-preview` saves a 600 × 400 PPM preview from the same framebuffer
   without accessing the panel.
-- `inkhibit-server` serves the browser gallery prototype over HTTP, with a
+- `inkhibit-server` serves the browser gallery over HTTP, with a
   `/api/health` endpoint and an opt-in persistent album API. On Pi hardware
   builds, album mode also rotates the album on the panel automatically.
 - The maintainer has verified the test pattern and dithered image display on
   the physical panel, including automatic cooldown waiting and cancellation.
-  All **290 CTest cases pass** on the development machine and, as reported by
-  the maintainer, on the Raspberry Pi.
 - The maintainer verified on the Pi that an image uploaded through the album
   API appeared on the panel automatically, and that restarting the server with
   that single image did not refresh it again.
 
-The gallery prototype in [web/](web/README.md) still keeps its artwork and
-previews in the browser; it is not yet connected to the server album, so it
-does not change the panel. Upload to the album API instead; see
-[Timed album rotation](#timed-album-rotation).
+With `--album-root`, the [browser gallery](web/README.md) lists, uploads, and
+removes artwork from the server album. Originals stay in the browser; only
+processed PNGs are uploaded. Selecting a gallery image or running the browser
+slideshow does not change what is on the panel.
 
 See [the project plan](docs/PLAN.md#current-progress) for milestone status and
 the next implementation steps.
@@ -277,15 +275,18 @@ static GET files are checked before API handlers.
 **There is no authentication, album quota, or rate limiting yet.** The bind
 address is not restricted when `--album-root` is supplied; use
 `--bind 127.0.0.1` for local testing and do not expose this API to the internet.
-Every album route currently requires the exact `Host` header
-`127.0.0.1:<port>`. URLs using `bippy.local`, a LAN IP, or `localhost` therefore
-get `403` for album operations even though the static gallery still works.
-This header check is not authentication: a network client can set it itself.
+Open an address printed by the server, such as `http://bippy.local:8080/`,
+the Pi's IPv4 address, or `127.0.0.1` when browsing on the same machine.
+Album routes check the Host header against the hostname and IPv4 addresses
+discovered at startup, with the configured port. `localhost` is not an alias
+for `127.0.0.1` here. Restart the server if its addresses change. The Host
+check is not authentication: a network client can set the header itself.
 
 | Request | Successful response |
 | --- | --- |
 | `POST /api/album` | `201 Created`, `{"id":"1"}` |
 | `GET /api/album` | `200 OK`, `{"images":["1","2"]}` in numeric insertion order |
+| `GET /api/album/1` | `200 OK`, original stored PNG bytes (`image/png`) |
 | `DELETE /api/album/1` | `204 No Content`, empty body |
 
 Uploads are raw PNG bytes (not multipart form data), with exactly one
@@ -324,7 +325,6 @@ Use only one server/store instance per album directory. Threads can share that
 instance, but separate processes are not coordinated. Files are published using
 temporary-file renames so partial PNG writes are not listed; sudden power-loss
 durability is not guaranteed. Do not manually edit the `.next-id` counter.
-There is no image-download route or browser album control yet.
 
 ### Timed album rotation
 
@@ -369,17 +369,15 @@ sudo chown "$(id -un):$(id -gn)" /var/lib/inkhibit/display.lock \
   /var/lib/inkhibit/display.state   # only if these files already exist
 ```
 
-Then run the server without `sudo` and upload a prepared 600 × 400 PNG from
-another terminal on the Pi:
+Then run the server without `sudo`:
 
 ```sh
 ./build/inkhibit-server --album-root /var/lib/inkhibit/album
-curl -i -H 'Content-Type: image/png' --data-binary @first.png \
-  http://127.0.0.1:8080/api/album
 ```
 
-Export PNGs from the browser editor and copy them to the Pi first; JPEG files
-are rejected. A planned systemd service will set up these permissions itself.
+Open a printed address on your trusted LAN, prepare an image in the browser,
+and click **Add to gallery**. A planned systemd service will set up these
+permissions itself.
 Avoid running `inkhibit-display` while the server is rotating. They share the
 same lock, so they never refresh at the same time. However, whichever starts
 second is refused: `inkhibit-display` exits with an error, and the worker logs
