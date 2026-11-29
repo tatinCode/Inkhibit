@@ -97,6 +97,15 @@ async function main() {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
     const errors = [];
     const methods = [];
+    const nav = page.getByRole("navigation", { name: "Main navigation" });
+    async function openView(name, id) {
+      const link = nav.getByRole("link", { name, exact: true });
+      await link.click();
+      assert.equal(await link.getAttribute("aria-current"), "page");
+      assert.equal(await page.locator(".app-view:visible").count(), 1);
+      assert.equal(await page.locator(".app-view:visible").getAttribute("id"), id);
+      assert.equal(await page.evaluate(() => document.activeElement.tagName), "H1");
+    }
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("request", (request) => methods.push(request.method()));
     async function refresh() {
@@ -107,10 +116,11 @@ async function main() {
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
     await page.locator("#login-password").fill("demo-only");
     await page.getByRole("button", { name: "Enter your gallery" }).click();
+    await page.getByText("Frame controls are unavailable on this server.").waitFor();
+    await openView("Gallery", "gallery");
     await page.locator("#gallery-feedback.error").waitFor();
     assert.match(await page.locator("#gallery-feedback").innerText(), /--album-root/);
     assert.equal(await page.locator("#collection-list-empty").isVisible(), false);
-    await page.getByText("Frame controls are unavailable on this server.").waitFor();
     failList = false;
     await refresh();
     assert.equal(await page.locator("#collection-pagination").isVisible(), false);
@@ -204,23 +214,47 @@ async function main() {
     assert.equal(await page.locator("#collection-current-name").innerText(), "Artwork 2401");
 
     // Real add/export path: exceed the former 30-item cap and cross a page boundary.
+    await openView("Add photo", "add-photo");
     await page.locator("#file-input").setInputFiles({
       name: "New artwork.png",
       mimeType: "image/png",
       buffer: tinyPng,
     });
     await page.waitForFunction(() => !document.querySelector("#add-to-gallery").disabled);
+    await page.setViewportSize({ width: 320, height: 800 });
+    const imageBox = await page.locator("#preview").boundingBox();
+    const zoomBox = await page.locator("#crop-zoom").boundingBox();
+    const resetBox = await page.locator("#reset-crop").boundingBox();
+    const zoomGap = zoomBox.y - (imageBox.y + imageBox.height);
+    assert(zoomGap >= 0 && zoomGap < 80, `Zoom is ${zoomGap}px below the preview`);
+    assert(zoomBox.height >= 44 && resetBox.height >= 44);
+    const centerX = (box) => box.x + box.width / 2;
+    assert(Math.abs(centerX(zoomBox) - centerX(imageBox)) < 1);
+    assert(Math.abs(centerX(resetBox) - centerX(zoomBox)) < 1);
+    assert(resetBox.y >= zoomBox.y + zoomBox.height);
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.locator("#crop-zoom").fill("2");
+    await page.locator("#preview").press("ArrowRight");
+    const edited = await page.locator("#preview").evaluate((canvas) => canvas.toDataURL());
+    await openView("Gallery", "gallery");
+    await page.goBack();
+    await page.locator("#add-photo").waitFor();
+    assert.equal(await page.locator("#crop-zoom").inputValue(), "2");
+    assert.equal(await page.locator("#preview").evaluate((canvas) => canvas.toDataURL()), edited);
     failUpload = true;
     await page.locator("#add-to-gallery").click();
-    await page.locator("#gallery-feedback.error").waitFor();
-    assert.match(await page.locator("#gallery-feedback").innerText(), /HTTP 500/);
+    await page.locator("#feedback.error").waitFor();
+    assert.match(await page.locator("#feedback").innerText(), /HTTP 500/);
     assert.equal(album.size, 2401);
     assert.equal(await page.locator("#collection-count").innerText(), "2401 artworks");
     failUpload = false;
     for (const before of [30, 48]) {
+      await openView("Gallery", "gallery");
       await seed(before);
+      await openView("Add photo", "add-photo");
       await page.locator("#add-to-gallery").click();
       await page.waitForFunction((count) => collection.length === count, before + 1);
+      await page.getByRole("link", { name: "View in gallery" }).click();
       await assertPage(Math.ceil((before + 1) / 24), Math.ceil((before + 1) / 24), before + 1, (before % 24) + 1);
       assert.equal(await page.locator("#collection-current-name").innerText(), "Artwork 1");
     }
@@ -285,6 +319,7 @@ async function main() {
       for (const width of [320, 375, 768, 1440]) {
         await page.setViewportSize({ width, height: 900 });
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, `Overflow at ${width}px, page ${current}`);
+        assert.equal(await nav.evaluate((el) => getComputedStyle(el).position), width <= 760 ? "fixed" : "static");
       }
     }
     await jump(51);
@@ -316,16 +351,28 @@ async function main() {
 
     frame = { ready: true, busy: false, error: false, canNext: true, canPrevious: false,
       displayed: "1", intervalSeconds: 180, nextChange: null };
+    album.set("1", tinyPng);
+    album.set("2", tinyPng);
     await page.locator("#logout").click();
     await page.locator("#login-password").fill("demo-frame");
     await page.getByRole("button", { name: "Enter your gallery" }).click();
+    await openView("Frame", "frame");
     await page.getByText("On the frame: Artwork 1.", { exact: true }).waitFor();
+    await page.locator("#frame-preview").waitFor();
+    assert.equal(await page.locator("#frame-preview").getAttribute("src"), "/api/album/1");
+    await openView("Gallery", "gallery");
+    await page.locator('[data-artwork-id="2"] .artwork-pick').click();
+    assert.equal(await page.locator("#collection-preview").getAttribute("src"), "/api/album/2");
+    await openView("Frame", "frame");
+    assert.equal(await page.locator("#frame-preview").getAttribute("src"), "/api/album/1");
+    assert.deepEqual(frameCommands, []);
     assert.equal(await page.locator("#frame-previous").isDisabled(), true);
     await page.setViewportSize({ width: 320, height: 800 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     assert((await page.locator("#frame-next").boundingBox()).height >= 44);
     await page.locator("#frame-next").click();
     await page.getByText("On the frame: Artwork 2.", { exact: true }).waitFor();
+    await page.locator("#frame-preview[src='/api/album/2']").waitFor();
     await page.locator("#frame-previous").click();
     await page.getByText("On the frame: Artwork 1.", { exact: true }).waitFor();
     await page.locator("#frame-interval").fill("2");

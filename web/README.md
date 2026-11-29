@@ -15,6 +15,11 @@ download previews, but the server album is unavailable.
 
 ## Try the gallery
 
+Use **Frame**, **Gallery**, and **Add photo** to switch views. Navigation sits
+at the bottom on phones and in the header on desktop. Switching views keeps
+your crop and gallery selection. After an upload, **View in gallery** opens
+the collection without clearing the editor.
+
 1. Enter any nonempty username and password on the demo login screen.
 2. Choose or drop a JPG/PNG in the artwork editor (up to 20 MB and 24 megapixels).
 3. Adjust crop/fit and nearest-color/Floyd–Steinberg processing. In **Fill frame**,
@@ -27,7 +32,7 @@ download previews, but the server album is unavailable.
 5. Add a second artwork to enable the browser slideshow (3, 5, or 10 minutes).
 6. Select thumbnails to change the browser preview. Use **Remove** to delete
    an image from the server album; Escape cancels the confirmation dialog.
-7. On a Pi hardware build, use **Your frame** for real panel status,
+7. On a Pi hardware build, use **Frame** for the last displayed artwork, panel status,
    **Next**, **Previous**, and the saved rotation interval. The minimum and
    default for new albums are three minutes. The panel cooldown still applies.
 

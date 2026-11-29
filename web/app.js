@@ -47,6 +47,12 @@ const collectionDetails = document.querySelector("#collection-current-details");
 const galleryFeedback = document.querySelector("#gallery-feedback");
 const refreshAlbumButton = document.querySelector("#refresh-album");
 const frameStatusText = document.querySelector("#frame-status");
+const framePreview = document.querySelector("#frame-preview");
+const framePreviewEmpty = document.querySelector("#frame-preview-empty");
+const galleryPreviewPanel = document.querySelector("#gallery-preview-panel");
+const viewUpload = document.querySelector("#view-upload");
+const appViews = [...document.querySelectorAll(".app-view")];
+const viewNavLinks = [...document.querySelectorAll(".view-nav a")];
 const frameSchedule = document.querySelector("#frame-schedule");
 const framePrevious = document.querySelector("#frame-previous");
 const frameNext = document.querySelector("#frame-next");
@@ -170,8 +176,56 @@ function albumRequest(url, options = {}) {
   return fetch(url, { cache: "no-store", signal: AbortSignal.timeout(15000), ...options });
 }
 
+function showView({ focus = false } = {}) {
+  const id = window.location.hash.slice(1);
+  const active = appViews.find((view) => view.id === id) ?? appViews[0];
+  for (const view of appViews) view.hidden = view !== active;
+  for (const link of viewNavLinks) {
+    if (link.hash === `#${active.id}`) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  if (focus && signedIn) {
+    active.querySelector("h1").focus({ preventScroll: true });
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+}
+
+document.addEventListener("click", (event) => {
+  const link = event.target.closest("a[data-view-link]");
+  if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey
+      || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  if (window.location.hash !== link.hash) window.history.pushState(null, "", link.hash);
+  showView({ focus: true });
+});
+window.addEventListener("hashchange", () => showView({ focus: true }));
+
+framePreview.addEventListener("load", () => {
+  framePreview.hidden = false;
+  framePreviewEmpty.hidden = true;
+});
+framePreview.addEventListener("error", () => {
+  framePreview.hidden = true;
+  framePreviewEmpty.hidden = false;
+  framePreviewEmpty.querySelector("p").textContent = "Preview unavailable for the artwork shown on the frame.";
+});
+
 function renderFrame() {
   const status = frameStatus;
+  const previewUrl = isAlbumId(status?.displayed) ? albumArtwork(status.displayed).url : null;
+  if (framePreview.getAttribute("src") !== previewUrl) {
+    framePreview.hidden = true;
+    framePreviewEmpty.hidden = false;
+    framePreviewEmpty.querySelector("p").textContent = previewUrl
+      ? "Loading frame preview…" : "No frame preview available.";
+    if (previewUrl) {
+      framePreview.alt = `Artwork ${status.displayed} · last shown on the frame`;
+      framePreview.src = previewUrl;
+    } else {
+      framePreview.removeAttribute("src");
+      framePreview.alt = "";
+    }
+  }
   const ready = signedIn && status?.ready && !status.busy && !frameSending;
   framePrevious.disabled = !ready || !status.canPrevious;
   frameNext.disabled = !ready || !status.canNext;
@@ -707,6 +761,7 @@ loginForm.addEventListener("submit", (event) => {
   loginForm.reset();
   loginScreen.hidden = true;
   document.body.classList.remove("locked");
+  showView();
   void loadAlbum();
   void loadFrame();
   framePoll = window.setInterval(loadFrame, 5000);
@@ -730,6 +785,8 @@ logoutButton.addEventListener("click", () => {
   collection.length = 0;
   collectionPage = 1;
   selectedArtworkId = null;
+  galleryPreviewPanel.open = false;
+  viewUpload.hidden = true;
   latestRequest++;
   loadingImage = false;
   if (cropFrame !== null) window.cancelAnimationFrame(cropFrame);
@@ -821,6 +878,7 @@ collectionPreview.addEventListener("error", () => {
 function selectArtwork(id) {
   if (!signedIn || !collection.some((artwork) => artwork.id === id)) return;
   selectedArtworkId = id;
+  galleryPreviewPanel.open = true;
 
   if (slideshowTimer !== null) {
     nextChangeAt = Date.now() + intervalMilliseconds();
@@ -828,6 +886,10 @@ function selectArtwork(id) {
 
   updateSelection();
   updateSlideshowStatus();
+  // The selected card can be several rows below the preview, especially on a phone.
+  const previewToggle = galleryPreviewPanel.querySelector("summary");
+  previewToggle.focus({ preventScroll: true });
+  previewToggle.scrollIntoView({ block: "nearest" });
 }
 
 function requestDelete(id) {
@@ -1031,7 +1093,8 @@ deleteDialog.addEventListener("close", async () => {
     renderCollection();
     setGalleryFeedback(`${artwork.name} removed from the album.`);
     if (restoreFocus) {
-      (collectionGrid.querySelector(".artwork-pick") || chooseButton).focus({ preventScroll: true });
+      (collectionGrid.querySelector(".artwork-pick") || document.querySelector("#collection-title"))
+        .focus({ preventScroll: true });
     }
   } catch (error) {
     setGalleryFeedback(error instanceof TypeError || error.name === "TimeoutError"
@@ -1048,6 +1111,7 @@ addButton.addEventListener("click", async () => {
   flushCropPreview();
 
   albumAction = "upload";
+  viewUpload.hidden = true;
   syncEditorControls();
   setFeedback("Uploading the processed PNG…");
   setGalleryFeedback("Uploading artwork…");
@@ -1073,6 +1137,7 @@ addButton.addEventListener("click", async () => {
     collectionPage = collectionPageCount();
     renderCollection();
     setFeedback(`${artwork.name} added to the album.`);
+    viewUpload.hidden = false;
     setGalleryFeedback(`${artwork.name} added to the album.`);
   } catch (error) {
     const message = error instanceof TypeError || error.name === "TimeoutError"
@@ -1118,6 +1183,7 @@ slideshowInterval.addEventListener("change", () => {
   updateSlideshowStatus();
 });
 
+showView();
 renderCollection();
 // Do not allow the form's default submission if the script fails to initialize.
 loginForm.inert = false;
