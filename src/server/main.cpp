@@ -331,6 +331,44 @@ int main(int argc, char** argv) {
                             "application/json");
                     });
 
+            server.Get(R"(/api/album/([^/]+))",
+                    [&store = *album, host](const httplib::Request& request,
+                        httplib::Response& response) {
+                    if (request.get_header_value("Host") != host) {
+                    response.status = 403;
+                    return;
+                    }
+
+                    const auto text = request.matches[1].str();
+                    const char* end = text.data() + text.size();
+                    inkhibit::album::ImageId id = 0;
+                    const auto result = std::from_chars(text.data(), end, id);
+
+                    if (result.ec != std::errc{} || result.ptr != end
+                            || id == 0 || text.front() == '0') {
+                    response.status = 400;
+                    response.set_content("Invalid album image ID\n", "text/plain");
+                    return;
+                    }
+
+                    try {
+                        const auto png = store.read_png(id);
+                        if (!png) {
+                            response.status = 404;
+                            return;
+                        }
+
+                        response.set_header("Cache-Control", "no-store");
+                        response.set_header("X-Content-Type-Options", "nosniff");
+                        response.set_content(*png, "image/png");
+                    } catch (const std::exception& error) {
+                        std::cerr << "inkhibit-server: Album image read failed: "
+                            << error.what() << '\n';
+                        response.status = 500;
+                        response.set_content("Could not read album image\n", "text/plain");
+                    }
+                    });
+
             server.Delete(R"(/api/album/([^/]+))",
                     [&store = *album, host, &rotation](const httplib::Request& request,
                         httplib::Response& response) {

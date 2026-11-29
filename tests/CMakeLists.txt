@@ -400,6 +400,7 @@ set(server_cases
     cli_help cli_usage cli_invalid_root cli_port_in_use cli_signals
     cli_default_bind
     album_disabled album_lifecycle album_invalid_uploads album_content_type
+    album_read_image album_read_ids album_read_error
     album_payload_limit album_host album_delete_ids album_private_root
     album_storage_error
 )

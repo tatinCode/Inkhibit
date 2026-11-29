@@ -798,6 +798,8 @@ void test_album_disabled()
     auto client = album_client(process.port);
     const auto listed = client.Get("/api/album");
     REQUIRE(listed && listed->status == 404);
+    const auto image = client.Get("/api/album/1");
+    REQUIRE(image && image->status == 404);
     const auto post = client.Post("/api/album", png_body(), "image/png");
     REQUIRE(post && post->status == 404);
     const auto removed = client.Delete("/api/album/1");
@@ -842,6 +844,70 @@ void test_album_lifecycle()
         check_json(client.Post("/api/album", body, "image/png"), 201, "{\"id\":\"3\"}\n");
         REQUIRE(read_file(root / "1.png") == body);
     }
+}
+
+void test_album_read_image()
+{
+    Site site;
+    const auto root = site.directory.path / "album";
+    const auto log = site.directory.path / "server.log";
+    const auto png = png_body();
+    const auto black = album_fixture::png(600, 400, 0);
+    const std::string second(black.begin(), black.end());
+    const auto check_image = [](const httplib::Result& result,
+                                 const std::string& expected) {
+        check_response(result, 200, expected);
+        REQUIRE(result->get_header_value("Content-Type") == "image/png");
+        REQUIRE(result->get_header_value("Cache-Control") == "no-store");
+        REQUIRE(result->get_header_value("X-Content-Type-Options") == "nosniff");
+    };
+    {
+        auto process = start_album(site, root);
+        auto client = album_client(process.port);
+        check_json(client.Post("/api/album", png, "image/png"), 201, "{\"id\":\"1\"}\n");
+        check_json(client.Post("/api/album", second, "image/png"), 201, "{\"id\":\"2\"}\n");
+        check_image(client.Get("/api/album/1"), png);
+        check_image(client.Get("/api/album/2"), second);
+        stop_server_process(process, log, SIGTERM);
+    }
+    auto process = start_album(site, root);
+    auto client = album_client(process.port);
+    check_image(client.Get("/api/album/1"), png);
+    check_image(client.Get("/api/album/2"), second);
+    check_response(client.Delete("/api/album/2"), 204, "");
+    const auto deleted = client.Get("/api/album/2");
+    REQUIRE(deleted && deleted->status == 404);
+    check_image(client.Get("/api/album/1"), png);
+}
+
+void test_album_read_ids()
+{
+    Site site;
+    auto process = start_album(site, site.directory.path / "album");
+    auto client = album_client(process.port);
+    for (const auto* id : {"0", "01", "-1", "+1", "1x", "18446744073709551616"}) {
+        check_response(client.Get(std::string("/api/album/") + id), 400,
+            "Invalid album image ID\n");
+    }
+    for (const auto* id : {"1", "9007199254740993", "18446744073709551615"}) {
+        const auto missing = client.Get(std::string("/api/album/") + id);
+        REQUIRE(missing && missing->status == 404);
+    }
+}
+
+void test_album_read_error()
+{
+    Site site;
+    const auto root = site.directory.path / "album";
+    auto process = start_album(site, root);
+    auto client = album_client(process.port);
+    const auto png = png_body();
+    check_json(client.Post("/api/album", png, "image/png"), 201, "{\"id\":\"1\"}\n");
+    // Truncation exercises the size check without relying on filesystem permissions.
+    fs::resize_file(root / "1.png", 0);
+    check_response(client.Get("/api/album/1"), 500, "Could not read album image\n");
+    check_json(client.Post("/api/album", png, "image/png"), 201, "{\"id\":\"2\"}\n");
+    check_response(client.Get("/api/album/2"), 200, png);
 }
 
 void test_album_invalid_uploads()
@@ -919,9 +985,11 @@ void test_album_host()
             std::string("localhost:") + std::to_string(process.port)}) {
         const httplib::Headers headers{{"Host", host}};
         const auto listed = client.Get("/api/album", headers);
+        const auto image = client.Get("/api/album/1", headers);
         const auto added = client.Post("/api/album", headers, png_body(), "image/png");
         const auto removed = client.Delete("/api/album/1", headers);
         REQUIRE(listed && listed->status == 403);
+        REQUIRE(image && image->status == 403);
         REQUIRE(added && added->status == 403);
         REQUIRE(removed && removed->status == 403);
     }
@@ -1009,6 +1077,9 @@ int main(int argc, char** argv)
             {"cli_default_bind", test_cli_default_bind},
             {"album_disabled", test_album_disabled},
             {"album_lifecycle", test_album_lifecycle},
+            {"album_read_image", test_album_read_image},
+            {"album_read_ids", test_album_read_ids},
+            {"album_read_error", test_album_read_error},
             {"album_invalid_uploads", test_album_invalid_uploads},
             {"album_content_type", test_album_content_type},
             {"album_payload_limit", test_album_payload_limit},
