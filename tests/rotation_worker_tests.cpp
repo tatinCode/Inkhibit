@@ -232,7 +232,7 @@ void first_display()
     Running running(worker);
     REQUIRE(recorder.wait([](Recorder& r) { return !r.displays.empty(); }));
 
-    // After the first display, the worker waits for the hour-long interval.
+    // After the first display, the worker waits for the configured interval.
     std::this_thread::sleep_for(200ms);
     REQUIRE(running.stop() < prompt);
     const auto after = Clock::now();
@@ -251,6 +251,55 @@ void first_display()
     // The file stores whole seconds; allow for truncation.
     REQUIRE(*saved->next_change >= before + album::default_rotation_interval - 1s);
     REQUIRE(*saved->next_change <= after + album::default_rotation_interval);
+}
+
+void frame_commands()
+{
+    TemporaryDirectory directory;
+    album::AlbumStore store(directory.path);
+    add_images(store, 2);
+    Recorder recorder;
+    std::atomic<bool> release_second{false};
+    recorder.behavior = [&](album::ImageId id, const std::atomic<bool>& stop) {
+        if (id == 2) {
+            while (!release_second.load() && !stop.load()) {
+                std::this_thread::sleep_for(5ms);
+            }
+        }
+        return album::RotationDisplayResult::displayed;
+    };
+    album::RotationWorker worker(
+        store, directory.path, recorder.display(), recorder.errors_handler());
+    Running running(worker);
+    const auto await_status = [&](auto predicate) {
+        const auto deadline = Steady::now() + prompt;
+        while (Steady::now() < deadline) {
+            if (predicate(worker.status())) return true;
+            std::this_thread::sleep_for(5ms);
+        }
+        return predicate(worker.status());
+    };
+    REQUIRE(await_status([](auto s) { return s.ready && !s.busy && s.displayed == 1; }));
+    REQUIRE(worker.status().interval == 3min);
+    REQUIRE(!worker.request_navigation(album::RotationDirection::previous));
+    REQUIRE(worker.request_interval(1h));
+    REQUIRE(await_status([](auto s) { return !s.busy && s.interval == 1h; }));
+    REQUIRE(recorder.snapshot_displays() == Ids{1});
+    REQUIRE(worker.request_navigation(album::RotationDirection::next));
+    REQUIRE(recorder.wait([](Recorder& r) { return r.displays.size() == 2; }));
+    REQUIRE(worker.status().busy);
+    REQUIRE(worker.status().displayed == 1);
+    REQUIRE(!worker.request_navigation(album::RotationDirection::next));
+    REQUIRE(!worker.request_interval(3min));
+    release_second.store(true);
+    REQUIRE(await_status([](auto s) { return !s.busy && s.displayed == 2 && s.can_previous; }));
+    REQUIRE(worker.request_navigation(album::RotationDirection::previous));
+    REQUIRE(await_status([](auto s) { return !s.busy && s.displayed == 1; }));
+    running.stop();
+    REQUIRE(recorder.snapshot_displays() == (Ids{1, 2, 1}));
+    REQUIRE(recorder.snapshot_errors().empty());
+    const auto saved = album::load_rotation_state(directory.path);
+    REQUIRE(saved && saved->settings.interval == 1h);
 }
 
 void resume_waiting()
@@ -446,6 +495,7 @@ int main(int argc, char** argv)
             {"constructor_validation", constructor_validation},
             {"stop_before_run", stop_before_run},
             {"first_display", first_display},
+            {"frame_commands", frame_commands},
             {"resume_waiting", resume_waiting},
             {"album_change_wakes", album_change_wakes},
             {"stop_cancels_display", stop_cancels_display},

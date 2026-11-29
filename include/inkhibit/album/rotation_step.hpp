@@ -57,7 +57,8 @@ namespace inkhibit::album {
             RotationStepState& state,
             const RotationStepCallbacks& callbacks,
             std::mt19937& random,
-            const std::atomic<bool>& stop_requested);
+            const std::atomic<bool>& stop_requested,
+            const RotationCommand& command = {});
 
 } // namespace inkhibit::album
 

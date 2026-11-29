@@ -79,8 +79,8 @@ an image, refreshes the panel once, and puts it to sleep. Phase 1 is complete.
 | 1. Serve the gallery (`inkhibit-server`) | Done. All tests pass on the development machine and the Pi, and the gallery opens from other devices on the network. |
 | 2. Persistent album storage and add/list/remove API (`web-album`) | Implemented; storage and HTTP tests pass on PC and Pi. |
 | 3. Timed album rotation (`timed-rotation`) | Implemented; tests pass on PC and Pi. Upload-to-panel and single-image restart verified on the panel; a two-image timed advance is deferred until browser integration. |
-| 4. Browser gallery connected to the album API | Next: upload, list, delete, error display, an image-serving route, and a Host check that allows the Pi's LAN hostname. |
-| 5. Rotation controls, status, authentication, systemd service | Planned. |
+| 4. Browser gallery connected to the album API | Implemented: list, preview, upload, delete, error reporting, and LAN-hostname support. Two-image timed advance on the Pi still needs validation. |
+| 5. Rotation controls, status, authentication, systemd service | Frame status, interval, and next/previous implemented; physical validation, shuffle, reordering, authentication, and systemd are outstanding. |
 
 The main workflow is an album stored on the Pi that rotates without a browser
 remaining open, not a one-off `POST /api/display` action. An optional "Show now"
@@ -107,26 +107,29 @@ Album decisions:
   Uploads are PNGs that decode to 600 × 400, limited to 2 MiB. Palette enforcement,
   dithering, and display refresh are not part of storage.
 - `--album-root DIR` opts into `GET`/`POST /api/album` and
-  `DELETE /api/album/<id>`. Storage must be outside the served web root.
+  `GET`/`DELETE /api/album/<id>`. Storage must be outside the served web root.
   Files are saved unchanged under generated numeric IDs; list order is numeric
   insertion order. JSON IDs are strings to preserve uint64 precision.
 - The counter survives deletion/restarts. Failed writes may leave gaps.
   Temporary-file renames hide incomplete PNG writes, but are not a guarantee
   against sudden power loss. One store instance owns a private directory;
   multiple processes writing that directory are unsupported.
-- The CLI does not require loopback binding for album mode. The current API
-  checks `Host: 127.0.0.1:<port>`, so normal LAN-hostname album requests receive
-  403. This is not authentication; clients can supply the accepted Host header.
-  Use `--bind 127.0.0.1` while testing the unauthenticated API.
-- The gallery UI is not connected to this API. No per-image download route,
-  quotas, or authentication is implemented yet.
+- The CLI does not require loopback binding for album mode. All album routes
+  restrict Host to the hostname and IPv4 addresses discovered at startup.
+  This is not authentication. Use `--bind 127.0.0.1` for local-only testing.
+- The browser loads IDs and fetches images from the server. It uploads only
+  the processed PNG and updates the gallery after confirmed writes. Selection
+  and the browser slideshow never control the physical panel.
+- Do not add an `api/` directory under `web/`: static files are checked before
+  API routes. Quotas and authentication are not implemented yet.
 
 Rotation decisions:
 
-- Intervals are elapsed durations, not times of day: minimum 30 minutes,
-  default one hour, no maximum. The deadline is measured from when a refresh
-  completes. The interval and shuffle mode are stored in the rotation state but
-  are not configurable until the rotation-controls step.
+- Intervals are elapsed durations, not times of day. New albums default to
+  three minutes, also the minimum. Existing saved intervals are preserved.
+  The deadline is measured from refresh completion, or from the time a new
+  interval is applied. The browser can set the interval; shuffle control
+  is still planned.
 - `album/rotation` holds the pure state: an ordered or shuffled queue, history
   for later next/previous controls, and reconciliation with the album list.
   New uploads join the queue; deleted IDs are dropped.
@@ -251,16 +254,10 @@ Rotation decisions:
 
 ### Next implementation increment
 
-Connect the browser gallery to the persistent album API. Uploads, listing,
-deletion, and errors should go through the server instead of tab-local storage,
-which needs a route that serves stored album images. The Host check must also
-allow the Pi's LAN hostname, such as `bippy.local`, without reopening the DNS
-rebinding risk. Never place an `api/` directory inside `web/`: static files are
-served before API routes. Once browser uploads work, verify a two-image timed
-advance on the panel.
+Verify a two-image timed advance on the Pi after uploading from the browser.
 
-The step after that adds rotation controls (next/previous, reordering, shuffle,
-reshuffle, and an interval in minutes, hours, days, or 30-day months), status,
+Verify browser frame status, next/previous, and saved interval changes on the
+Pi. The remaining work includes reordering, shuffle and reshuffle controls,
 authentication, and the systemd service. No unauthenticated public deployment
 is intended.
 

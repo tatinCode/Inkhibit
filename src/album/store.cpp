@@ -115,6 +115,27 @@ namespace inkhibit::album {
         return ids;
     }
 
+    std::optional<std::string> AlbumStore::read_png(ImageId id) const {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        const auto path = image_path(root_, id);
+        if (id == 0 || !fs::is_regular_file(fs::symlink_status(path))) {
+            return std::nullopt;
+        }
+
+        const auto size = fs::file_size(path);
+        if (size == 0 || size > max_png_bytes) {
+            throw std::runtime_error("Invalid stored album image size: " + path.string());
+        }
+
+        std::ifstream input(path, std::ios::binary);
+        std::string bytes(static_cast<std::size_t>(size), '\0');
+        if (!input.read(bytes.data(), static_cast<std::streamsize>(bytes.size()))) {
+            throw std::runtime_error("Cannot read album image: " + path.string());
+        }
+
+        return bytes;
+    }
+
     bool AlbumStore::remove(ImageId id) {
         const std::lock_guard<std::mutex> lock(mutex_);
         const auto path = image_path(root_, id);

@@ -23,6 +23,8 @@
 
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -798,10 +800,37 @@ void test_album_disabled()
     auto client = album_client(process.port);
     const auto listed = client.Get("/api/album");
     REQUIRE(listed && listed->status == 404);
+    const auto image = client.Get("/api/album/1");
+    REQUIRE(image && image->status == 404);
     const auto post = client.Post("/api/album", png_body(), "image/png");
     REQUIRE(post && post->status == 404);
     const auto removed = client.Delete("/api/album/1");
     REQUIRE(removed && removed->status == 404);
+}
+
+void test_frame_without_display()
+{
+    Site site;
+    auto process = start_album(site, site.directory.path / "album");
+    auto client = album_client(process.port);
+    const auto status = client.Get("/api/frame");
+    REQUIRE(status && status->status == 404);
+    const httplib::Headers wrong_host{{"Host", "untrusted.example:"
+        + std::to_string(process.port)}};
+    const auto rejected = client.Get("/api/frame", wrong_host);
+    REQUIRE(rejected && rejected->status == 403);
+    const httplib::Headers command_header{{"X-Inkhibit-Frame", "1"}};
+    const httplib::Headers duplicate_header{
+        {"X-Inkhibit-Frame", "1"}, {"X-Inkhibit-Frame", "1"}};
+    for (const auto* action : {"next", "previous", "interval"}) {
+        const auto path = std::string("/api/frame/") + action;
+        const auto missing = client.Post(path, "180", "text/plain");
+        REQUIRE(missing && missing->status == 403);
+        const auto duplicate = client.Post(path, duplicate_header, "180", "text/plain");
+        REQUIRE(duplicate && duplicate->status == 403);
+        const auto unavailable = client.Post(path, command_header, "180", "text/plain");
+        REQUIRE(unavailable && unavailable->status == 404);
+    }
 }
 
 void test_album_lifecycle()
@@ -842,6 +871,70 @@ void test_album_lifecycle()
         check_json(client.Post("/api/album", body, "image/png"), 201, "{\"id\":\"3\"}\n");
         REQUIRE(read_file(root / "1.png") == body);
     }
+}
+
+void test_album_read_image()
+{
+    Site site;
+    const auto root = site.directory.path / "album";
+    const auto log = site.directory.path / "server.log";
+    const auto png = png_body();
+    const auto black = album_fixture::png(600, 400, 0);
+    const std::string second(black.begin(), black.end());
+    const auto check_image = [](const httplib::Result& result,
+                                 const std::string& expected) {
+        check_response(result, 200, expected);
+        REQUIRE(result->get_header_value("Content-Type") == "image/png");
+        REQUIRE(result->get_header_value("Cache-Control") == "no-store");
+        REQUIRE(result->get_header_value("X-Content-Type-Options") == "nosniff");
+    };
+    {
+        auto process = start_album(site, root);
+        auto client = album_client(process.port);
+        check_json(client.Post("/api/album", png, "image/png"), 201, "{\"id\":\"1\"}\n");
+        check_json(client.Post("/api/album", second, "image/png"), 201, "{\"id\":\"2\"}\n");
+        check_image(client.Get("/api/album/1"), png);
+        check_image(client.Get("/api/album/2"), second);
+        stop_server_process(process, log, SIGTERM);
+    }
+    auto process = start_album(site, root);
+    auto client = album_client(process.port);
+    check_image(client.Get("/api/album/1"), png);
+    check_image(client.Get("/api/album/2"), second);
+    check_response(client.Delete("/api/album/2"), 204, "");
+    const auto deleted = client.Get("/api/album/2");
+    REQUIRE(deleted && deleted->status == 404);
+    check_image(client.Get("/api/album/1"), png);
+}
+
+void test_album_read_ids()
+{
+    Site site;
+    auto process = start_album(site, site.directory.path / "album");
+    auto client = album_client(process.port);
+    for (const auto* id : {"0", "01", "-1", "+1", "1x", "18446744073709551616"}) {
+        check_response(client.Get(std::string("/api/album/") + id), 400,
+            "Invalid album image ID\n");
+    }
+    for (const auto* id : {"1", "9007199254740993", "18446744073709551615"}) {
+        const auto missing = client.Get(std::string("/api/album/") + id);
+        REQUIRE(missing && missing->status == 404);
+    }
+}
+
+void test_album_read_error()
+{
+    Site site;
+    const auto root = site.directory.path / "album";
+    auto process = start_album(site, root);
+    auto client = album_client(process.port);
+    const auto png = png_body();
+    check_json(client.Post("/api/album", png, "image/png"), 201, "{\"id\":\"1\"}\n");
+    // Truncation exercises the size check without relying on filesystem permissions.
+    fs::resize_file(root / "1.png", 0);
+    check_response(client.Get("/api/album/1"), 500, "Could not read album image\n");
+    check_json(client.Post("/api/album", png, "image/png"), 201, "{\"id\":\"2\"}\n");
+    check_response(client.Get("/api/album/2"), 200, png);
 }
 
 void test_album_invalid_uploads()
@@ -914,18 +1007,92 @@ void test_album_host()
     const auto root = site.directory.path / "album";
     auto process = start_album(site, root);
     auto client = album_client(process.port);
-    check_json(client.Post("/api/album", png_body(), "image/png"), 201, "{\"id\":\"1\"}\n");
-    for (const auto& host : {std::string("untrusted.example:") + std::to_string(process.port),
-            std::string("localhost:") + std::to_string(process.port)}) {
-        const httplib::Headers headers{{"Host", host}};
-        const auto listed = client.Get("/api/album", headers);
-        const auto added = client.Post("/api/album", headers, png_body(), "image/png");
-        const auto removed = client.Delete("/api/album/1", headers);
-        REQUIRE(listed && listed->status == 403);
-        REQUIRE(added && added->status == 403);
-        REQUIRE(removed && removed->status == 403);
+    const auto png = png_body();
+    const auto port = std::to_string(process.port);
+    const auto allowed = "Host: 127.0.0.1:" + port + "\r\n";
+    check_json(client.Post("/api/album", png, "image/png"), 201, "{\"id\":\"1\"}\n");
+    for (const auto& hosts : {
+            "Host: untrusted.example:" + port + "\r\n",
+            std::string("Host: 127.0.0.1:1\r\n"),
+            std::string("Host: 127.0.0.1\r\n"),
+            allowed + allowed}) {
+        const auto suffix = " HTTP/1.1\r\n" + hosts + "Connection: close\r\n";
+        // Some cpp-httplib versions reject duplicate Host before routing.
+        const bool duplicate = hosts == allowed + allowed;
+        const auto check_rejected = [&](const char* route, const std::string& body_headers) {
+            const auto response = raw_request(process.port, route + suffix + body_headers);
+            const auto status = status_of(response);
+            if (status != 403 && !(duplicate && status == 400)) {
+                throw std::runtime_error(std::string(route) + " returned "
+                    + std::to_string(status) + " instead of "
+                    + (duplicate ? "400 or 403" : "403") + " for:\n" + hosts);
+            }
+        };
+        for (const auto* route : {"GET /api/album", "GET /api/album/1",
+                "DELETE /api/album/1"}) {
+            check_rejected(route, "\r\n");
+        }
+        check_rejected("POST /api/album", "Content-Type: image/png\r\nContent-Length: "
+            + std::to_string(png.size()) + "\r\n\r\n" + png);
+        check_json(client.Get("/api/album"), 200, "{\"images\":[\"1\"]}\n");
+        check_response(client.Get("/api/album/1"), 200, png);
+        REQUIRE(read_file(root / ".next-id") == "2\n");
     }
-    check_json(client.Get("/api/album"), 200, "{\"images\":[\"1\"]}\n");
+}
+
+void test_album_allowed_hosts()
+{
+    Site site;
+    const auto root = site.directory.path / "album";
+    auto process = start_server_process(site.web, site.directory.path / "server.log",
+        {"--bind", "0.0.0.0", "--album-root", root.string()});
+    auto client = album_client(process.port);
+    const auto png = png_body();
+    const auto port = ":" + std::to_string(process.port);
+
+    char hostname[256] = {};
+    REQUIRE(::gethostname(hostname, sizeof hostname - 1) == 0 && hostname[0] != '\0');
+    std::string name = hostname;
+    if (name.find('.') == std::string::npos) {
+        name += ".local";
+    }
+    auto upper_name = name;
+    for (char& c : upper_name) {
+        if (c >= 'a' && c <= 'z') {
+            c = static_cast<char>(c - 'a' + 'A');
+        }
+    }
+    std::vector<std::string> hosts{"127.0.0.1", name, upper_name};
+
+    // A loopback-only test environment may have no LAN IPv4 addresses.
+    ifaddrs* interfaces = nullptr;
+    REQUIRE(::getifaddrs(&interfaces) == 0);
+    const std::unique_ptr<ifaddrs, decltype(&::freeifaddrs)> addresses(
+        interfaces, &::freeifaddrs);
+    for (auto* entry = addresses.get(); entry; entry = entry->ifa_next) {
+        if (!entry->ifa_addr || entry->ifa_addr->sa_family != AF_INET
+                || !(entry->ifa_flags & IFF_UP) || (entry->ifa_flags & IFF_LOOPBACK)) {
+            continue;
+        }
+        const auto* ipv4 = reinterpret_cast<const sockaddr_in*>(entry->ifa_addr);
+        char address[INET_ADDRSTRLEN] = {};
+        REQUIRE(::inet_ntop(AF_INET, &ipv4->sin_addr, address, sizeof address));
+        hosts.emplace_back(address);
+    }
+
+    // Connect over loopback to test the HTTP Host check without depending on DNS.
+    for (std::size_t i = 0; i < hosts.size(); ++i) {
+        const httplib::Headers headers{{"Host", hosts[i] + port}};
+        const auto id = std::to_string(i + 1);
+        const auto image = "/api/album/" + id;
+        check_json(client.Get("/api/album", headers), 200, "{\"images\":[]}\n");
+        check_json(client.Post("/api/album", headers, png, "image/png"),
+            201, "{\"id\":\"" + id + "\"}\n");
+        check_json(client.Get("/api/album", headers), 200, "{\"images\":[\"" + id + "\"]}\n");
+        check_response(client.Get(image, headers), 200, png);
+        check_response(client.Delete(image, headers), 204, "");
+        check_json(client.Get("/api/album", headers), 200, "{\"images\":[]}\n");
+    }
 }
 
 void test_album_delete_ids()
@@ -1008,11 +1175,16 @@ int main(int argc, char** argv)
             {"cli_signals", test_cli_signals},
             {"cli_default_bind", test_cli_default_bind},
             {"album_disabled", test_album_disabled},
+            {"frame_without_display", test_frame_without_display},
             {"album_lifecycle", test_album_lifecycle},
+            {"album_read_image", test_album_read_image},
+            {"album_read_ids", test_album_read_ids},
+            {"album_read_error", test_album_read_error},
             {"album_invalid_uploads", test_album_invalid_uploads},
             {"album_content_type", test_album_content_type},
             {"album_payload_limit", test_album_payload_limit},
             {"album_host", test_album_host},
+            {"album_allowed_hosts", test_album_allowed_hosts},
             {"album_delete_ids", test_album_delete_ids},
             {"album_private_root", test_album_private_root},
             {"album_storage_error", test_album_storage_error}

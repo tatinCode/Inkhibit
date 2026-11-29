@@ -5,6 +5,9 @@
 #include <filesystem>
 #include <mutex>
 #include <vector>
+#include <optional>
+
+#include <string>
 
 namespace inkhibit::album {
 
@@ -18,6 +21,10 @@ public:
 
     ImageId add(const std::vector<std::uint8_t>& png);
     std::vector<ImageId> list() const;
+
+    // Returns the stored PNG bytes, or nullopt if the ID is not an album entry.
+    std::optional<std::string> read_png(ImageId id) const;
+
     bool remove(ImageId id);
 
 private:

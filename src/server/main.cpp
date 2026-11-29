@@ -2,6 +2,7 @@
 
 #include "inkhibit/album/store.hpp"
 #include "inkhibit/album/image.hpp"
+#include "inkhibit/album/rotation.hpp"
 #include "inkhibit/album/rotation_worker.hpp"
 
 #ifdef INKHIBIT_HAS_DISPLAY
@@ -21,6 +22,7 @@
 #include <filesystem>
 #include <stdexcept>
 #include <charconv>
+#include <chrono>
 #include <system_error>
 
 #include <arpa/inet.h>
@@ -261,17 +263,128 @@ int main(int argc, char** argv) {
                     });
 #endif
 
-            const auto host = "127.0.0.1:" + std::to_string(options.port);
+            //const auto host = "127.0.0.1:" + std::to_string(options.port);
+            std::vector<std::string> allowed_hosts;
+            for (const auto& url : reachable_urls(options.port)) {
+                // Remove "http://" and the final slash.
+                const auto authority = url.substr(7, url.size() - 8);
+                allowed_hosts.push_back(authority);
 
-            server.Get("/api/album",
-                    [&store = *album, host](const httplib::Request& request,
-                        httplib::Response& response) {
-                    // Loopback binding alone doesn't stop browser DNS rebinding.
-                    if (request.get_header_value("Host") != host) {
-                    response.status = 403;
-                    return;
+                // Browsers omit the default HTTP port.
+                if (options.port == 80) {
+                    allowed_hosts.push_back(
+                            authority.substr(0, authority.size() - 3));
+                }
+            }
+
+            const auto valid_album_host =
+                [allowed_hosts](const httplib::Request& request) {
+                    if (request.get_header_value_count("Host") != 1) {
+                        return false;
                     }
 
+                    auto authority = request.get_header_value("Host");
+                    // DNS names are case-insensitive.
+                    for (char& c : authority) {
+                        if (c >= 'A' && c <= 'Z') {
+                            c = static_cast<char>(c - 'A' + 'a');
+                        }
+                    }
+
+                    for (auto allowed : allowed_hosts) {
+                        for (char& c : allowed) {
+                            if (c >= 'A' && c <= 'Z') {
+                                c = static_cast<char>(c - 'A' + 'a');
+                            }
+                        }
+                        if (authority == allowed) {
+                            return true;
+                        }
+                    }
+                    return false;
+                };
+
+            server.Get("/api/frame",
+                    [&rotation, valid_album_host](const httplib::Request& request,
+                        httplib::Response& response) {
+                    if (!valid_album_host(request)) {
+                        response.status = 403;
+                        return;
+                    }
+                    response.set_header("Cache-Control", "no-store");
+                    if (!rotation) {
+                        response.status = 404;
+                        return;
+                    }
+                    const auto status = rotation->status();
+                    const auto boolean = [](bool value) { return value ? "true" : "false"; };
+                    const auto displayed = status.displayed
+                        ? "\"" + std::to_string(*status.displayed) + "\"" : "null";
+                    const auto next_change = status.next_change
+                        ? std::to_string(std::chrono::duration_cast<std::chrono::seconds>(
+                            status.next_change->time_since_epoch()).count()) : "null";
+                    response.set_content(std::string("{\"ready\":") + boolean(status.ready)
+                        + ",\"busy\":" + boolean(status.busy)
+                        + ",\"error\":" + boolean(status.error)
+                        + ",\"canNext\":" + boolean(status.can_next)
+                        + ",\"canPrevious\":" + boolean(status.can_previous)
+                        + ",\"displayed\":" + displayed
+                        + ",\"nextChange\":" + next_change
+                        + ",\"intervalSeconds\":" + std::to_string(status.interval.count())
+                        + "}\n", "application/json");
+                    });
+
+            server.Post(R"(/api/frame/(next|previous|interval))",
+                    [&rotation, valid_album_host](const httplib::Request& request,
+                        httplib::Response& response) {
+                    // A cross-origin browser cannot send the custom header
+                    // without a CORS preflight, which this server does not allow.
+                    if (!valid_album_host(request)
+                            || request.get_header_value_count("X-Inkhibit-Frame") != 1
+                            || request.get_header_value("X-Inkhibit-Frame") != "1") {
+                        response.status = 403;
+                        return;
+                    }
+                    if (!rotation) {
+                        response.status = 404;
+                        return;
+                    }
+                    const auto action = request.matches[1].str();
+                    bool accepted;
+                    if (action == "interval") {
+                        using Clock = std::chrono::system_clock;
+                        std::chrono::seconds::rep count = 0;
+                        const auto* end = request.body.data() + request.body.size();
+                        const auto parsed = std::from_chars(request.body.data(), end, count);
+                        const std::chrono::seconds interval{count};
+                        if (parsed.ec != std::errc{} || parsed.ptr != end
+                                || interval < inkhibit::album::minimum_rotation_interval
+                                || interval > std::chrono::duration_cast<std::chrono::seconds>(
+                                    Clock::duration::max())
+                                || Clock::now() > Clock::time_point::max()
+                                    - std::chrono::duration_cast<Clock::duration>(interval)) {
+                            response.status = 400;
+                            response.set_content("Enter an interval of at least 3 minutes that fits the frame clock.\n",
+                                "text/plain");
+                            return;
+                        }
+                        accepted = rotation->request_interval(interval);
+                    } else {
+                        accepted = rotation->request_navigation(action == "next"
+                            ? inkhibit::album::RotationDirection::next
+                            : inkhibit::album::RotationDirection::previous);
+                    }
+                    response.status = accepted ? 202 : 409;
+                    });
+
+            server.Get("/api/album",
+                    [&store = *album, valid_album_host](const httplib::Request& request,
+                        httplib::Response& response) {
+                    // Loopback binding alone doesn't stop browser DNS rebinding.
+                    if (!valid_album_host(request)) {
+                        response.status = 403;
+                        return;
+                    }
                     const auto ids = store.list();
                     std::string body = "{\"images\":[";
                     for (std::size_t i = 0; i < ids.size(); ++i) {
@@ -290,17 +403,16 @@ int main(int argc, char** argv) {
             server.set_payload_max_length(inkhibit::album::max_png_bytes);
 
             server.Post("/api/album",
-                    [&store = *album, host, &rotation](const httplib::Request& request,
+                    [&store = *album, valid_album_host, &rotation](const httplib::Request& request,
                         httplib::Response& response) {
-                    if (request.get_header_value("Host") != host) {
-                    response.status = 403;
-                    return;
+                    if (!valid_album_host(request)) {
+                        response.status = 403;
+                        return;
                     }
-
                     if (request.get_header_value_count("Content-Type") != 1
                             || request.get_header_value("Content-Type") != "image/png") {
-                    response.status = 415;
-                    return;
+                        response.status = 415;
+                        return;
                     }
 
                     const std::vector<std::uint8_t> png(
@@ -331,14 +443,13 @@ int main(int argc, char** argv) {
                             "application/json");
                     });
 
-            server.Delete(R"(/api/album/([^/]+))",
-                    [&store = *album, host, &rotation](const httplib::Request& request,
+            server.Get(R"(/api/album/([^/]+))",
+                    [&store = *album, valid_album_host](const httplib::Request& request,
                         httplib::Response& response) {
-                    if (request.get_header_value("Host") != host) {
-                    response.status = 403;
-                    return;
+                    if (!valid_album_host(request)) {
+                        response.status = 403;
+                        return;
                     }
-
                     const auto text = request.matches[1].str();
                     const char* end = text.data() + text.size();
                     inkhibit::album::ImageId id = 0;
@@ -346,9 +457,46 @@ int main(int argc, char** argv) {
 
                     if (result.ec != std::errc{} || result.ptr != end
                             || id == 0 || text.front() == '0') {
-                    response.status = 400;
-                    response.set_content("Invalid album image ID\n", "text/plain");
-                    return;
+                        response.status = 400;
+                        response.set_content("Invalid album image ID\n", "text/plain");
+                        return;
+                    }
+
+                    try {
+                        const auto png = store.read_png(id);
+                        if (!png) {
+                            response.status = 404;
+                            return;
+                        }
+
+                        response.set_header("Cache-Control", "no-store");
+                        response.set_header("X-Content-Type-Options", "nosniff");
+                        response.set_content(*png, "image/png");
+                    } catch (const std::exception& error) {
+                        std::cerr << "inkhibit-server: Album image read failed: "
+                            << error.what() << '\n';
+                        response.status = 500;
+                        response.set_content("Could not read album image\n", "text/plain");
+                    }
+                    });
+
+            server.Delete(R"(/api/album/([^/]+))",
+                    [&store = *album, valid_album_host, &rotation](const httplib::Request& request,
+                        httplib::Response& response) {
+                    if (!valid_album_host(request)) {
+                        response.status = 403;
+                        return;
+                    }
+                    const auto text = request.matches[1].str();
+                    const char* end = text.data() + text.size();
+                    inkhibit::album::ImageId id = 0;
+                    const auto result = std::from_chars(text.data(), end, id);
+
+                    if (result.ec != std::errc{} || result.ptr != end
+                            || id == 0 || text.front() == '0') {
+                        response.status = 400;
+                        response.set_content("Invalid album image ID\n", "text/plain");
+                        return;
                     }
 
                     try {

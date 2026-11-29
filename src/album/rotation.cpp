@@ -34,7 +34,7 @@ namespace inkhibit::album {
     void validate_rotation_state(const RotationState& state) {
         if (state.settings.interval < minimum_rotation_interval) {
             throw std::invalid_argument(
-                    "Rotation interval must be at least 30 minutes");
+                    "Rotation interval must be at least 3 minutes");
         }
         std::unordered_set<ImageId> album_ids;
         for (const auto id : state.order) {
@@ -390,7 +390,6 @@ namespace inkhibit::album {
     }   // end of rotation_change_due
 
 } // end of namespace inkhibit::album
-
 
 
 
