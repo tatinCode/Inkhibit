@@ -189,6 +189,18 @@ canvas {
   outline-offset: -4px;
 }
 
+#crop-controls label {
+  display: flex;
+  justify-content: space-between;
+}
+
+#crop-zoom {
+  display: block;
+  width: 100%;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
 #reset-crop {
   margin-top: 8px;
 }

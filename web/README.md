@@ -25,9 +25,10 @@ it with `curl`.
 1. Enter any nonempty username and password on the demo login screen.
 2. Choose or drop a JPG/PNG in the artwork editor (up to 20 MB and 24 megapixels).
 3. Adjust crop/fit and nearest-color/Floyd–Steinberg processing. In **Fill frame**,
-   drag the preview with a mouse or finger to reposition the image. You can also
-   Tab to the preview and use the arrow keys (hold Shift for finer adjustments).
-   **Reset crop** recenters the image, as does choosing a new file.
+   use **Zoom** (1×–4×) and drag the preview with a mouse or finger to reposition
+   the image. You can also Tab to the preview and use the arrow keys (hold Shift
+   for finer adjustments). **Reset crop** restores 1× and centers the image, as
+   does choosing a new file. Use **Fit image** to show the entire original.
 4. Add the processed snapshot to the gallery, or download its preview as a PNG.
 5. Add a second artwork to enable the browser slideshow (3, 5, or 10 minutes).
 6. Select thumbnails to change the exhibited piece. Use Remove to open a

@@ -22,6 +22,9 @@ const canvas = document.querySelector("#preview");
 const emptyState = document.querySelector("#empty-state");
 const fitSelect = document.querySelector("#fit");
 const cropHint = document.querySelector("#crop-hint");
+const cropControls = document.querySelector("#crop-controls");
+const cropZoomInput = document.querySelector("#crop-zoom");
+const cropZoomValue = document.querySelector("#crop-zoom-value");
 const resetCropButton = document.querySelector("#reset-crop");
 const ditherSelect = document.querySelector("#dither");
 const saveButton = document.querySelector("#save-preview");
@@ -71,6 +74,7 @@ let sourceImage = null;
 // Crop positions and limits are measured in output-canvas pixels.
 let cropOffsetX = 0;
 let cropOffsetY = 0;
+let cropZoom = 1;
 let cropLimitX = 0;
 let cropLimitY = 0;
 let cropDrag = null;
@@ -103,18 +107,20 @@ function syncEditorControls() {
   ditherSelect.disabled = fitSelect.disabled;
   chooseButton.disabled = !signedIn;
 
-  const canCrop = ready && (cropLimitX > 0 || cropLimitY > 0);
-  if (!canCrop) endCropDrag();
-  canvas.classList.toggle("crop-enabled", canCrop);
-  canvas.tabIndex = canCrop ? 0 : -1;
-  if (canCrop) {
+  const canZoom = ready && fitSelect.value === "cover";
+  const canPan = canZoom && (cropLimitX > 0 || cropLimitY > 0);
+  if (!canPan) endCropDrag();
+  canvas.classList.toggle("crop-enabled", canPan);
+  canvas.tabIndex = canPan ? 0 : -1;
+  if (canPan) {
     canvas.setAttribute("aria-describedby", "crop-hint");
   } else {
     canvas.removeAttribute("aria-describedby");
   }
-  cropHint.hidden = !canCrop;
-  resetCropButton.hidden = !canCrop;
-  resetCropButton.disabled = !canCrop;
+  cropHint.hidden = !canPan;
+  cropControls.hidden = !canZoom;
+  cropZoomInput.disabled = !canZoom;
+  resetCropButton.disabled = !canZoom;
 }
 
 function setFeedback(message, isError = false) {
@@ -199,14 +205,16 @@ function renderPreview() {
   const cropping = fitSelect.value === "cover";
   const scaleFunction = cropping ? Math.max : Math.min;
   const scale = scaleFunction(WIDTH / imageWidth, HEIGHT / imageHeight);
-  const drawWidth = imageWidth * scale;
-  const drawHeight = imageHeight * scale;
+  const drawWidth = cropping ? Math.max(WIDTH, imageWidth * scale) * cropZoom : imageWidth * scale;
+  const drawHeight = cropping ? Math.max(HEIGHT, imageHeight * scale) * cropZoom : imageHeight * scale;
   const centerX = (WIDTH - drawWidth) / 2;
   const centerY = (HEIGHT - drawHeight) / 2;
-  // Exactly one axis can overflow in cover mode. Compare aspect ratios using
-  // the integer dimensions so rounding can't enable a nearly zero drag range.
-  cropLimitX = cropping && imageWidth * HEIGHT > imageHeight * WIDTH ? -centerX : 0;
-  cropLimitY = cropping && imageWidth * HEIGHT < imageHeight * WIDTH ? -centerY : 0;
+  cropLimitX = cropping && (cropZoom > 1 || imageWidth * HEIGHT > imageHeight * WIDTH) ? -centerX : 0;
+  cropLimitY = cropping && (cropZoom > 1 || imageWidth * HEIGHT < imageHeight * WIDTH) ? -centerY : 0;
+  if (cropping) {
+    cropOffsetX = clampCropOffset(cropOffsetX, cropLimitX);
+    cropOffsetY = clampCropOffset(cropOffsetY, cropLimitY);
+  }
 
   // White also provides the background for transparent PNGs.
   processingContext.fillStyle = "#ffffff";
@@ -237,19 +245,41 @@ function renderPreview() {
     `${imageWidth} × ${imageHeight} original · ${treatment} · Six-color preview`;
 }
 
+function clampCropOffset(offset, limit) {
+  return Math.max(-limit, Math.min(limit, offset));
+}
+
 function moveCrop(dx, dy) {
-  const x = Math.max(-cropLimitX, Math.min(cropLimitX, cropOffsetX + dx));
-  const y = Math.max(-cropLimitY, Math.min(cropLimitY, cropOffsetY + dy));
+  const x = clampCropOffset(cropOffsetX + dx, cropLimitX);
+  const y = clampCropOffset(cropOffsetY + dy, cropLimitY);
   if (x === cropOffsetX && y === cropOffsetY) return;
 
   cropOffsetX = x;
   cropOffsetY = y;
+  scheduleCropPreview();
+}
+
+function scheduleCropPreview() {
   if (cropFrame === null) {
     cropFrame = window.requestAnimationFrame(() => {
       cropFrame = null;
       renderPreview();
     });
   }
+}
+
+function updateCropZoom(zoom) {
+  cropZoom = zoom;
+  cropZoomInput.value = String(zoom);
+  const label = `${zoom}×`;
+  cropZoomValue.textContent = label;
+  cropZoomInput.setAttribute("aria-valuetext", label);
+}
+
+function resetCrop() {
+  cropOffsetX = 0;
+  cropOffsetY = 0;
+  updateCropZoom(1);
 }
 
 function flushCropPreview() {
@@ -307,8 +337,7 @@ async function loadFile(file) {
     }
 
     sourceImage = image;
-    cropOffsetX = 0;
-    cropOffsetY = 0;
+    resetCrop();
     sourceName = file.name.replace(/\.[^.]+$/, "") || "Artwork";
     artworkName.textContent = sourceName;
 
@@ -373,7 +402,19 @@ fitSelect.addEventListener("change", () => {
 });
 ditherSelect.addEventListener("change", renderPreview);
 
+cropZoomInput.addEventListener("input", () => {
+  if (cropZoomInput.disabled) return;
+  endCropDrag();
+  const zoom = cropZoomInput.valueAsNumber;
+  // Keep the subject under the frame center in place until an edge is reached.
+  cropOffsetX *= zoom / cropZoom;
+  cropOffsetY *= zoom / cropZoom;
+  updateCropZoom(zoom);
+  scheduleCropPreview();
+});
+
 canvas.addEventListener("pointerdown", (event) => {
+  flushCropPreview();
   if (!canvas.classList.contains("crop-enabled") || cropDrag !== null || event.button !== 0) return;
   canvas.setPointerCapture(event.pointerId);
   cropDrag = { id: event.pointerId, x: event.clientX, y: event.clientY };
@@ -422,7 +463,8 @@ canvas.addEventListener("keydown", (event) => {
 
 resetCropButton.addEventListener("click", () => {
   endCropDrag();
-  moveCrop(-cropOffsetX, -cropOffsetY);
+  resetCrop();
+  scheduleCropPreview();
   flushCropPreview();
 });
 
