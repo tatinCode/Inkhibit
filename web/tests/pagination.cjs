@@ -20,6 +20,9 @@ async function main() {
   let lastUpload;
   let frame = null;
   let holdNext = false;
+  let onNextRequest = null;
+  let onCancelRequest = null;
+  let cancelTooLate = false;
   let queuedInterval = null;
   const frameCommands = [];
   const server = http.createServer((request, response) => {
@@ -35,6 +38,10 @@ async function main() {
       request.on("data", (chunk) => { body += chunk; });
       request.on("end", () => {
         const action = request.url.split("/").at(-1);
+        if (action === "cancel" && cancelTooLate) {
+          Object.assign(frame, { busy: true, phase: "refreshing", canCancel: false });
+          return response.writeHead(409).end();
+        }
         if (action === "cancel" && !frame.canCancel) return response.writeHead(409).end();
         frameCommands.push([action, body]);
         if (action === "interval") {
@@ -48,8 +55,9 @@ async function main() {
         }
         if (action === "next") {
           if (holdNext) {
-            Object.assign(frame, { busy: true, phase: "cooldown", canCancel: true,
-              panel: "cooldown", cooldownRemainingMs: 102000 });
+            Object.assign(frame, { busy: true, phase: "preparing", canCancel: false });
+            onNextRequest(() => response.writeHead(202).end());
+            return;
           } else {
             frame.displayed = "2";
             frame.canPrevious = true;
@@ -60,11 +68,8 @@ async function main() {
           frame.canPrevious = false;
         }
         if (action === "cancel") {
-          Object.assign(frame, { busy: false, phase: "idle", canCancel: false, intervalPending: false });
-          if (queuedInterval !== null) {
-            frame.intervalSeconds = queuedInterval;
-            queuedInterval = null;
-          }
+          onCancelRequest(() => response.writeHead(202).end());
+          return;
         }
         response.writeHead(202).end();
       });
@@ -418,10 +423,21 @@ async function main() {
     assert.equal(await dotColor(), "rgb(40, 122, 67)");
 
     holdNext = true;
-    await page.locator("#frame-next").click();
-    await page.getByText("Panel: Refresh queued · 1:42 left", { exact: true }).waitFor();
-    assert.equal(await dotColor(), "rgb(115, 119, 128)");
+    const changeStatus = page.locator("#frame-change-status");
     const cancel = page.getByRole("button", { name: "Cancel pending change" });
+    const nextRequest = new Promise((resolve) => { onNextRequest = resolve; });
+    await page.locator("#frame-next").click();
+    await changeStatus.getByText("Requesting next photo…", { exact: true }).waitFor();
+    assert.equal(await cancel.isDisabled(), true);
+    const nextResponse = await nextRequest;
+    nextResponse();
+    await changeStatus.getByText("Preparing frame update…", { exact: true }).waitFor();
+    assert.equal(await cancel.isDisabled(), true);
+    Object.assign(frame, { busy: true, phase: "cooldown", canCancel: true,
+      panel: "cooldown", cooldownRemainingMs: 102000 });
+    await page.getByText("Panel: Refresh queued · 1:42 left", { exact: true }).waitFor();
+    await changeStatus.getByText("Refresh queued.", { exact: true }).waitFor();
+    assert.equal(await dotColor(), "rgb(115, 119, 128)");
     assert.equal(await cancel.isEnabled(), true);
     assert.equal(await page.locator("#frame-next").isDisabled(), true);
     await page.locator("#frame-unit").selectOption("60");
@@ -429,15 +445,33 @@ async function main() {
     await page.locator("#frame-save").click();
     await page.getByText(/Interval queued; applies/).waitFor();
     await page.getByText(/Interval change queued/).waitFor();
+    const cancelRequest = new Promise((resolve) => { onCancelRequest = resolve; });
     await cancel.click();
+    await changeStatus.getByText("Cancelling…", { exact: true }).waitFor();
+    await cancel.waitFor({ state: "hidden" });
+    const cancelResponse = await cancelRequest;
+    Object.assign(frame, { phase: "preparing", canCancel: false });
+    const pendingStatus = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/frame");
+    cancelResponse();
+    await pendingStatus;
+    await page.getByText("On the frame: Artwork 1.", { exact: true }).waitFor();
+    assert.equal(await changeStatus.textContent(), "Cancelling…");
+    Object.assign(frame, { busy: false, phase: "idle", intervalPending: false,
+      intervalSeconds: queuedInterval });
+    queuedInterval = null;
+    await changeStatus.getByText("Change cancelled. The current photo stayed on the frame.", { exact: true }).waitFor();
     await page.getByText("On the frame: Artwork 1.", { exact: true }).waitFor();
     await page.getByText("Interval: 10 minutes.", { exact: true }).waitFor();
     await cancel.waitFor({ state: "hidden" });
     assert.equal(await panel.textContent(), "Panel: Cooling down · 1:42 left");
     assert.deepEqual(frameCommands.slice(3), [["next", ""], ["interval", "600"], ["cancel", ""]]);
 
-    Object.assign(frame, { busy: true, phase: "refreshing", canCancel: false });
+    Object.assign(frame, { busy: true, phase: "cooldown", canCancel: true });
+    await cancel.waitFor();
+    cancelTooLate = true;
+    await cancel.click();
     await page.getByText("Panel: Refreshing", { exact: true }).waitFor();
+    await changeStatus.getByText("Too late to cancel. The panel is refreshing.", { exact: true }).waitFor();
     assert.equal(await cancel.isVisible(), false);
     assert.equal(await page.locator("#frame-save").isEnabled(), true);
     assert.deepEqual(errors, []);

@@ -58,6 +58,7 @@ const frameSchedule = document.querySelector("#frame-schedule");
 const framePrevious = document.querySelector("#frame-previous");
 const frameNext = document.querySelector("#frame-next");
 const frameCancel = document.querySelector("#frame-cancel");
+const frameChangeStatus = document.querySelector("#frame-change-status");
 const frameSettings = document.querySelector("#frame-settings");
 const frameInterval = document.querySelector("#frame-interval");
 const frameUnit = document.querySelector("#frame-unit");
@@ -116,7 +117,11 @@ let frameStatus = null;
 let frameUnavailable = "Checking frame status…";
 let framePoll = null;
 let frameReading = false;
-let frameSending = false;
+let frameSending = null;
+let frameRequestVersion = 0;
+let frameAwaitingQueue = false;
+let frameCancellation = null;
+let frameChangeFeedback = "";
 let frameIntervalInitialized = false;
 
 // The server owns the album. This is a browser snapshot of its IDs.
@@ -234,6 +239,24 @@ function renderPanelStatus(status) {
       && status.phase !== "cooldown" && status.phase !== "refreshing");
 }
 
+function renderFrameChange(status) {
+  const requesting = frameSending === "next" || frameSending === "previous";
+  const cancelling = frameSending === "cancel" || frameCancellation !== null;
+  const canCancel = Boolean(status?.canCancel);
+  frameCancel.hidden = !signedIn || cancelling || !(requesting || frameAwaitingQueue || canCancel);
+  frameCancel.disabled = frameCancel.hidden || !canCancel || Boolean(frameSending);
+
+  const progress = requesting ? (frameSending === "next" ? "Requesting next photo…" : "Requesting previous photo…")
+    : cancelling ? (status ? "Cancelling…" : "Waiting for the frame to confirm cancellation…")
+    : frameChangeFeedback === "cancel-conflict"
+      ? (status?.phase === "refreshing" ? "Too late to cancel. The panel is refreshing." : "The pending change could no longer be cancelled.")
+    : status?.phase === "cooldown" ? "Refresh queued."
+    : status?.phase === "refreshing" ? "Refreshing…"
+    : frameChangeFeedback || (status?.phase === "preparing" ? "Preparing frame update…" : "");
+  const message = signedIn ? progress : "";
+  if (frameChangeStatus.textContent !== message) frameChangeStatus.textContent = message;
+}
+
 function renderFrame() {
   const status = frameStatus;
   const previewUrl = isAlbumId(status?.displayed) ? albumArtwork(status.displayed).url : null;
@@ -251,17 +274,15 @@ function renderFrame() {
     }
   }
   renderPanelStatus(status);
+  renderFrameChange(status);
   const ready = signedIn && status?.ready;
-  const canNavigate = ready && !status.busy && !frameSending;
+  const canNavigate = ready && !status.busy && !frameSending && !frameCancellation;
   framePrevious.disabled = !canNavigate || !status.canPrevious;
   frameNext.disabled = !canNavigate || !status.canNext;
-  frameCancel.hidden = !signedIn || !status?.canCancel;
-  frameCancel.disabled = frameCancel.hidden || frameSending;
   frameInterval.disabled = frameUnit.disabled = !ready;
   frameSave.disabled = !ready || frameSending;
   const displayed = status?.displayed ? `On the frame: Artwork ${status.displayed}.` : "No album artwork shown yet.";
   const message = !status ? frameUnavailable
-    : status.phase === "preparing" ? `${displayed} Working…`
     : status.error ? `${displayed} The frame reported an error. Check the server log.`
     : !status.ready ? "The frame is starting…" : displayed;
   if (frameStatusText.textContent !== message) frameStatusText.textContent = message;
@@ -286,28 +307,46 @@ function renderFrame() {
 async function loadFrame() {
   if (!signedIn || frameReading || frameSending) return;
   const session = sessionVersion;
+  const version = frameRequestVersion;
+  const stale = () => session !== sessionVersion || version !== frameRequestVersion;
   frameReading = true;
   try {
     const response = await albumRequest(FRAME_URL);
-    if (session !== sessionVersion || frameSending) return;
+    if (stale()) return;
     if (!response.ok) {
       frameStatus = null;
+      frameAwaitingQueue = false;
       frameUnavailable = response.status === 404
         ? "Frame controls are unavailable on this server."
         : "Could not load frame status.";
     } else {
       const status = await response.json();
-      if (session !== sessionVersion || frameSending) return;
+      if (stale()) return;
       frameStatus = status;
+      if (status.phase !== "preparing" || !status.busy) frameAwaitingQueue = false;
+      if (frameCancellation && !status.canCancel) {
+        if (status.phase === "refreshing") {
+          frameChangeFeedback = "Could not confirm cancellation. The panel is refreshing.";
+          frameCancellation = null;
+        } else if (!status.busy) {
+          frameChangeFeedback = status.ready && !status.error && status.displayed === frameCancellation.displayed
+            ? (status.displayed ? "Change cancelled. The current photo stayed on the frame."
+              : "Change cancelled. The panel stayed unchanged.")
+            : "Could not confirm cancellation. Check frame status.";
+          frameCancellation = null;
+        }
+      }
     }
   } catch {
-    if (session !== sessionVersion || frameSending) return;
+    if (stale()) return;
     frameStatus = null;
+    frameAwaitingQueue = false;
     frameUnavailable = "Could not reach the frame server.";
   } finally {
     if (session === sessionVersion) {
       frameReading = false;
       renderFrame();
+      if (version !== frameRequestVersion && !frameSending) void loadFrame();
     }
   }
 }
@@ -319,11 +358,19 @@ function setFrameFeedback(message, error = false) {
 
 async function sendFrameCommand(command, body = "") {
   if (!signedIn || frameSending || !frameStatus) return;
-  if (command === "cancel" ? !frameStatus.canCancel
-    : !frameStatus.ready || (command !== "interval" && frameStatus.busy)) return;
+  const isInterval = command === "interval";
+  if (command === "cancel" ? !frameStatus.canCancel || frameCancellation
+    : !frameStatus.ready || (!isInterval && (frameStatus.busy || frameCancellation))) return;
   const session = sessionVersion;
-  frameSending = true;
-  setFrameFeedback("Sending request…");
+  const displayed = frameStatus.displayed;
+  ++frameRequestVersion;
+  frameSending = command;
+  if (isInterval) setFrameFeedback("Sending request…");
+  else frameChangeFeedback = "";
+  const feedback = (message, error = false) => {
+    if (isInterval) setFrameFeedback(message, error);
+    else frameChangeFeedback = message;
+  };
   renderFrame();
   try {
     const response = await albumRequest(`${FRAME_URL}/${command}`, {
@@ -336,31 +383,33 @@ async function sendFrameCommand(command, body = "") {
       const waitingForUpdate = frameStatus.phase === "cooldown" || frameStatus.phase === "refreshing";
       if (command === "cancel") {
         frameStatus.canCancel = false;
-        setFrameFeedback("Cancellation accepted. The automatic countdown will restart.");
-      } else if (command === "interval") {
+        frameCancellation = { displayed };
+      } else if (isInterval) {
         setFrameFeedback(waitingForUpdate
           ? "Interval queued; applies after the pending update ends."
           : "Interval change accepted.");
       } else {
         frameStatus.busy = true;
         frameStatus.phase = "preparing";
-        setFrameFeedback("Request accepted. Watch frame status for the result.");
+        frameAwaitingQueue = true;
       }
     } else if (response.status === 409) {
-      setFrameFeedback(command === "cancel" ? "The pending change can no longer be cancelled."
+      if (command === "cancel") frameStatus.canCancel = false;
+      feedback(command === "cancel" ? "cancel-conflict"
         : "The frame is busy or that action is not available.", true);
     } else if (response.status === 400) {
-      setFrameFeedback("Enter an interval of at least 3 minutes that fits the frame clock.", true);
+      feedback(isInterval ? "Enter an interval of at least 3 minutes that fits the frame clock."
+        : "The frame refused the request (HTTP 400).", true);
     } else {
-      setFrameFeedback(`The frame refused the request (HTTP ${response.status}).`, true);
+      feedback(`The frame refused the request (HTTP ${response.status}).`, true);
     }
   } catch {
     if (session === sessionVersion) {
-      setFrameFeedback("Could not confirm the request. Check frame status before trying again.", true);
+      feedback("Could not confirm the request. Check frame status before trying again.", true);
     }
   } finally {
     if (session === sessionVersion) {
-      frameSending = false;
+      frameSending = null;
       renderFrame();
       void loadFrame();
     }
@@ -823,7 +872,10 @@ logoutButton.addEventListener("click", () => {
   framePoll = null;
   frameStatus = null;
   frameUnavailable = "Checking frame status…";
-  frameReading = frameSending = frameIntervalInitialized = false;
+  frameReading = frameIntervalInitialized = false;
+  frameSending = frameCancellation = null;
+  frameAwaitingQueue = false;
+  frameChangeFeedback = "";
   setFrameFeedback("");
   renderFrame();
   albumAction = null;

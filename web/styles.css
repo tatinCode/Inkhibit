@@ -231,8 +231,16 @@ canvas {
   gap: 8px;
 }
 
-#frame-cancel {
-  grid-column: 1 / -1;
+.frame-change {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-block-size: 4.5rem;
+  margin-top: 8px;
+}
+
+#frame-change-status {
+  margin: 0;
 }
 
 #panel-status {
@@ -255,6 +263,7 @@ canvas {
 }
 
 .frame-navigation .button,
+#frame-cancel,
 #frame-settings input,
 #frame-settings select,
 #frame-settings .button {
