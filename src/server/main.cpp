@@ -7,6 +7,7 @@
 
 #ifdef INKHIBIT_HAS_DISPLAY
 #include "inkhibit/album/rotation_display.hpp"
+#include "inkhibit/display_guard.hpp"
 #endif
 
 #include <httplib.h>
@@ -323,6 +324,24 @@ int main(int argc, char** argv) {
                      const char* phase = status.phase == Phase::cooldown ? "cooldown"
                          : status.phase == Phase::refreshing ? "refreshing"
                          : status.phase == Phase::preparing ? "preparing" : "idle";
+                     const char* panel = "unknown";
+                     std::string cooldown_ms = "null";
+#ifdef INKHIBIT_HAS_DISPLAY
+                     try {
+                         using Readiness = inkhibit::PanelReadiness;
+                         const auto hardware = inkhibit::DisplayGuard::status();
+                         if (hardware.readiness == Readiness::ready) {
+                             panel = "ready";
+                         } else if (hardware.readiness == Readiness::cooldown) {
+                             panel = "cooldown";
+                             cooldown_ms = std::to_string(hardware.remaining_ms);
+                         } else if (hardware.readiness == Readiness::recovery_required) {
+                             panel = "recovery";
+                         }
+                     } catch (const std::exception&) {
+                         // A failed advisory read must not disable frame controls.
+                     }
+#endif
                     const auto displayed = status.displayed
                         ? "\"" + std::to_string(*status.displayed) + "\"" : "null";
                      const bool manual_only = status.next_change
@@ -338,6 +357,8 @@ int main(int argc, char** argv) {
                          + ",\"canCancel\":" + boolean(status.can_cancel)
                          + ",\"intervalPending\":" + boolean(status.interval_pending)
                          + ",\"phase\":\"" + phase + "\""
+                         + ",\"panel\":\"" + panel + "\""
+                         + ",\"cooldownRemainingMs\":" + cooldown_ms
                          + ",\"displayed\":" + displayed
                          + ",\"manualOnly\":" + boolean(manual_only)
                         + ",\"nextChange\":" + next_change

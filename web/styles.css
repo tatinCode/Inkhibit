@@ -235,6 +235,11 @@ canvas {
   grid-column: 1 / -1;
 }
 
+#panel-status {
+  width: fit-content;
+  margin: 0 0 8px;
+}
+
 .frame-navigation .button,
 #frame-settings input,
 #frame-settings select,

@@ -331,7 +331,7 @@ endforeach()
 set(guard_cases
     initial_uptime lifecycle begin_twice complete_idempotent rechecks_state
     lock_process cooldown_process interrupted_process invalid_state
-    negative_timestamp boot_change clock_failure nonregular_state
+    negative_timestamp boot_change panel_status clock_failure nonregular_state
     symlinks oversized_state
 )
 foreach(case IN LISTS guard_cases)

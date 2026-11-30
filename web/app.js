@@ -47,6 +47,7 @@ const collectionDetails = document.querySelector("#collection-current-details");
 const galleryFeedback = document.querySelector("#gallery-feedback");
 const refreshAlbumButton = document.querySelector("#refresh-album");
 const frameStatusText = document.querySelector("#frame-status");
+const panelStatusText = document.querySelector("#panel-status");
 const framePreview = document.querySelector("#frame-preview");
 const framePreviewEmpty = document.querySelector("#frame-preview-empty");
 const galleryPreviewPanel = document.querySelector("#gallery-preview-panel");
@@ -211,6 +212,25 @@ framePreview.addEventListener("error", () => {
   framePreviewEmpty.querySelector("p").textContent = "Preview unavailable for the artwork shown on the frame.";
 });
 
+function renderPanelStatus(status) {
+  panelStatusText.hidden = !status;
+  if (!status) return;
+
+  const ms = status.cooldownRemainingMs;
+  let remaining = "";
+  if (Number.isFinite(ms) && ms > 0) {
+    const seconds = Math.ceil(ms / 1000);
+    remaining = ` · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} left`;
+  }
+  const label = status.phase === "refreshing" ? "Refreshing"
+    : status.phase === "cooldown" ? `Refresh queued${remaining}`
+    : status.panel === "cooldown" ? `Cooling down${remaining}`
+    : status.panel === "ready" ? "Ready to refresh"
+    : status.panel === "recovery" ? "Busy or awaiting recovery cooldown"
+    : "Readiness unavailable";
+  panelStatusText.textContent = `Panel: ${label}`;
+}
+
 function renderFrame() {
   const status = frameStatus;
   const previewUrl = isAlbumId(status?.displayed) ? albumArtwork(status.displayed).url : null;
@@ -227,6 +247,7 @@ function renderFrame() {
       framePreview.alt = "";
     }
   }
+  renderPanelStatus(status);
   const ready = signedIn && status?.ready;
   const canNavigate = ready && !status.busy && !frameSending;
   framePrevious.disabled = !canNavigate || !status.canPrevious;
@@ -237,9 +258,7 @@ function renderFrame() {
   frameSave.disabled = !ready || frameSending;
   const displayed = status?.displayed ? `On the frame: Artwork ${status.displayed}.` : "No album artwork shown yet.";
   const message = !status ? frameUnavailable
-    : status.phase === "cooldown" ? `${displayed} Waiting for panel cooldown…`
-    : status.phase === "refreshing" ? `${displayed} Refreshing the panel…`
-    : status.busy ? `${displayed} Working…`
+    : status.phase === "preparing" ? `${displayed} Working…`
     : status.error ? `${displayed} The frame reported an error. Check the server log.`
     : !status.ready ? "The frame is starting…" : displayed;
   if (frameStatusText.textContent !== message) frameStatusText.textContent = message;

@@ -48,7 +48,8 @@ async function main() {
         }
         if (action === "next") {
           if (holdNext) {
-            Object.assign(frame, { busy: true, phase: "cooldown", canCancel: true });
+            Object.assign(frame, { busy: true, phase: "cooldown", canCancel: true,
+              panel: "cooldown", cooldownRemainingMs: 102000 });
           } else {
             frame.displayed = "2";
             frame.canPrevious = true;
@@ -406,9 +407,16 @@ async function main() {
     await page.getByText("Interval: 2 hours.", { exact: true }).waitFor();
     assert.deepEqual(frameCommands, [["next", ""], ["previous", ""], ["interval", "7200"]]);
 
+    const panel = page.locator("#panel-status");
+    Object.assign(frame, { panel: "cooldown", cooldownRemainingMs: 102000 });
+    await page.getByText("Panel: Cooling down · 1:42 left", { exact: true }).waitFor();
+    assert.equal(await page.locator("#frame-next").isEnabled(), true);
+    Object.assign(frame, { panel: "ready", cooldownRemainingMs: null });
+    await page.getByText("Panel: Ready to refresh", { exact: true }).waitFor();
+
     holdNext = true;
     await page.locator("#frame-next").click();
-    await page.getByText(/Waiting for panel cooldown/).waitFor();
+    await page.getByText("Panel: Refresh queued · 1:42 left", { exact: true }).waitFor();
     const cancel = page.getByRole("button", { name: "Cancel pending change" });
     assert.equal(await cancel.isEnabled(), true);
     assert.equal(await page.locator("#frame-next").isDisabled(), true);
@@ -421,10 +429,11 @@ async function main() {
     await page.getByText("On the frame: Artwork 1.", { exact: true }).waitFor();
     await page.getByText("Interval: 10 minutes.", { exact: true }).waitFor();
     await cancel.waitFor({ state: "hidden" });
+    assert.equal(await panel.textContent(), "Panel: Cooling down · 1:42 left");
     assert.deepEqual(frameCommands.slice(3), [["next", ""], ["interval", "600"], ["cancel", ""]]);
 
     Object.assign(frame, { busy: true, phase: "refreshing", canCancel: false });
-    await page.getByText(/Refreshing the panel/).waitFor();
+    await page.getByText("Panel: Refreshing", { exact: true }).waitFor();
     assert.equal(await cancel.isVisible(), false);
     assert.equal(await page.locator("#frame-save").isEnabled(), true);
     assert.deepEqual(errors, []);
