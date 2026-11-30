@@ -822,7 +822,7 @@ void test_frame_without_display()
     const httplib::Headers command_header{{"X-Inkhibit-Frame", "1"}};
     const httplib::Headers duplicate_header{
         {"X-Inkhibit-Frame", "1"}, {"X-Inkhibit-Frame", "1"}};
-    for (const auto* action : {"next", "previous", "interval"}) {
+    for (const auto* action : {"next", "previous", "interval", "cancel"}) {
         const auto path = std::string("/api/frame/") + action;
         const auto missing = client.Post(path, "180", "text/plain");
         REQUIRE(missing && missing->status == 403);

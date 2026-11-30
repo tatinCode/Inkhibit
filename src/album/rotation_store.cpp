@@ -208,8 +208,9 @@ namespace inkhibit::album {
                 throw std::runtime_error("Rotation deadline is out of range");
             }
 
-            state.next_change = Clock::time_point{
-                std::chrono::duration_cast<Clock::duration>(seconds)};
+            // The on-disk format truncates the paused sentinel to whole seconds.
+            state.next_change = seconds == maximum ? paused_rotation_deadline
+                : Clock::time_point{std::chrono::duration_cast<Clock::duration>(seconds)};
         }
 
         expect_label(in, "position");

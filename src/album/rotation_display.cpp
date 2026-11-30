@@ -16,7 +16,8 @@ namespace inkhibit::album {
 RotationDisplayResult display_rotation_image(
     const std::filesystem::path& album_root,
     ImageId id,
-    const std::atomic<bool>& stop_requested)
+    const std::atomic<bool>& stop_requested,
+    const RotationDisplayControl& control)
 {
     if (stop_requested.load()) {
         return RotationDisplayResult::cancelled;
@@ -33,7 +34,15 @@ RotationDisplayResult display_rotation_image(
 
     while (!stop_requested.load()) {
         try {
+            if (control.begin_attempt && !control.begin_attempt()) {
+                return RotationDisplayResult::cancelled;
+            }
             Display display;
+
+            // The decoded frame may predate a cooldown wait and an album deletion.
+            if (!std::filesystem::is_regular_file(path)) {
+                throw std::runtime_error("Rotation image is no longer in the album");
+            }
 
             if (stop_requested.load()) {
                 return RotationDisplayResult::cancelled;
@@ -52,8 +61,14 @@ RotationDisplayResult display_rotation_image(
                 const auto chunk =
                     std::min<std::uint64_t>(remaining, 100);
 
-                std::this_thread::sleep_for(
-                    std::chrono::milliseconds{chunk});
+                const auto delay = std::chrono::milliseconds{chunk};
+                if (control.wait_for_cooldown) {
+                    if (!control.wait_for_cooldown(delay)) {
+                        return RotationDisplayResult::cancelled;
+                    }
+                } else {
+                    std::this_thread::sleep_for(delay);
+                }
 
                 remaining -= chunk;
             }

@@ -450,6 +450,32 @@ void manual_commands()
     REQUIRE(h.step({album::RotationDirection::previous, std::nullopt}) == Result::waiting);
 }
 
+void deadline_overflow()
+{
+    Harness h;
+    h.images = {1, 2};
+    h.stored = make_state({1, 2}, {2}, {1}, 0, start + 1h);
+    const auto huge = std::chrono::duration_cast<std::chrono::seconds>(
+        Clock::time_point::max() - start - refresh_duration / 2);
+
+    // The interval fits when saved and when Next starts, but not when it ends.
+    REQUIRE(h.step({std::nullopt, huge}) == Result::waiting);
+    REQUIRE(h.stored->next_change < Clock::time_point::max());
+    REQUIRE(h.step({album::RotationDirection::next, std::nullopt}) == Result::displayed);
+    REQUIRE(h.stored->next_change == Clock::time_point::max());
+    REQUIRE(!h.state.save_pending && !h.state.completion_pending);
+
+    // Reload the saved state without touching the panel, then resume rotation.
+    h.state = {};
+    REQUIRE(h.step() == Result::waiting);
+    REQUIRE(h.displays == std::vector<album::ImageId>{2});
+    REQUIRE(h.step({std::nullopt, 3min}) == Result::waiting);
+    REQUIRE(h.stored->next_change == h.time + 3min);
+    h.time += 3min;
+    REQUIRE(h.step() == Result::displayed);
+    REQUIRE(h.displays == (std::vector<album::ImageId>{2, 1}));
+}
+
 void save_before_display()
 {
     Harness h;
@@ -802,6 +828,7 @@ int main(int argc, char** argv)
             {"deleted_current", deleted_current},
             {"replacement", replacement},
             {"manual_commands", manual_commands},
+            {"deadline_overflow", deadline_overflow},
             {"save_before_display", save_before_display},
             {"display_failure", display_failure},
             {"save_after_display", save_after_display},

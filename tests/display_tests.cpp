@@ -560,6 +560,45 @@ void test_boot_change()
     verify_recovery(directory.path);
 }
 
+void test_panel_status()
+{
+    using inkhibit::PanelReadiness;
+    TemporaryDirectory directory;
+    const auto missing = directory.path / "missing";
+    boot_base_ms = 60'000;
+    auto status = DisplayGuard::status(missing);
+    REQUIRE(status.readiness == PanelReadiness::cooldown);
+    REQUIRE(status.remaining_ms == 120'000);
+    REQUIRE(!fs::exists(missing));
+
+    boot_base_ms = 180'000;
+    REQUIRE(DisplayGuard::status(missing).readiness == PanelReadiness::ready);
+    seed_state(directory.path, "idle", "280000");
+    status = DisplayGuard::status(directory.path);
+    REQUIRE(status.readiness == PanelReadiness::cooldown);
+    REQUIRE(status.remaining_ms == 100'000);
+    REQUIRE(!fs::exists(directory.path / "display.lock"));
+    boot_base_ms = 280'000;
+    REQUIRE(DisplayGuard::status(directory.path).readiness == PanelReadiness::ready);
+
+    seed_state(directory.path, "idle", "0", "different-boot-id");
+    const auto previous = read_file(directory.path / "display.state");
+    REQUIRE(DisplayGuard::status(directory.path).readiness == PanelReadiness::recovery_required);
+    REQUIRE(DisplayGuard::status(directory.path).readiness == PanelReadiness::recovery_required);
+    REQUIRE(read_file(directory.path / "display.state") == previous);
+    expect_throw([&] { DisplayGuard guard(directory.path); }, "recovery cooldown");
+    status = DisplayGuard::status(directory.path);
+    REQUIRE(status.readiness == PanelReadiness::cooldown);
+    REQUIRE(status.remaining_ms == DisplayGuard::cooldown_ms);
+    boot_base_ms += DisplayGuard::cooldown_ms;
+    DisplayGuard guard(directory.path);
+    guard.begin();
+    REQUIRE(DisplayGuard::status(directory.path).readiness == PanelReadiness::recovery_required);
+    REQUIRE(read_state(directory.path).phase == "active");
+    guard.complete();
+    REQUIRE(DisplayGuard::status(directory.path).remaining_ms == DisplayGuard::cooldown_ms);
+}
+
 void test_clock_failure()
 {
     TemporaryDirectory directory;
@@ -692,6 +731,7 @@ int main(int argc, char** argv)
                 {"guard.invalid_state", test_invalid_state},
                 {"guard.negative_timestamp", test_negative_timestamp},
                 {"guard.boot_change", test_boot_change},
+                {"guard.panel_status", test_panel_status},
                 {"guard.clock_failure", test_clock_failure},
                 {"guard.nonregular_state", test_nonregular_state},
                 {"guard.symlinks", test_symlinks},

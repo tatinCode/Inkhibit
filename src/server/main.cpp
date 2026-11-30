@@ -7,6 +7,7 @@
 
 #ifdef INKHIBIT_HAS_DISPLAY
 #include "inkhibit/album/rotation_display.hpp"
+#include "inkhibit/display_guard.hpp"
 #endif
 
 #include <httplib.h>
@@ -253,9 +254,10 @@ int main(int argc, char** argv) {
                     album_root,
                     [album_root](
                         inkhibit::album::ImageId id,
-                        const std::atomic<bool>& stop_requested) {
-                    return inkhibit::album::display_rotation_image(
-                            album_root, id, stop_requested);
+                         const std::atomic<bool>& stop_requested,
+                         const inkhibit::album::RotationDisplayControl& control) {
+                     return inkhibit::album::display_rotation_image(
+                             album_root, id, stop_requested, control);
                     },
                     [](const std::string& message) {
                     std::cerr << "inkhibit-server: Rotation: "
@@ -316,25 +318,55 @@ int main(int argc, char** argv) {
                         response.status = 404;
                         return;
                     }
-                    const auto status = rotation->status();
-                    const auto boolean = [](bool value) { return value ? "true" : "false"; };
+                     const auto status = rotation->status();
+                     const auto boolean = [](bool value) { return value ? "true" : "false"; };
+                     using Phase = inkhibit::album::RotationPhase;
+                     const char* phase = status.phase == Phase::cooldown ? "cooldown"
+                         : status.phase == Phase::refreshing ? "refreshing"
+                         : status.phase == Phase::preparing ? "preparing" : "idle";
+                     const char* panel = "unknown";
+                     std::string cooldown_ms = "null";
+#ifdef INKHIBIT_HAS_DISPLAY
+                     try {
+                         using Readiness = inkhibit::PanelReadiness;
+                         const auto hardware = inkhibit::DisplayGuard::status();
+                         if (hardware.readiness == Readiness::ready) {
+                             panel = "ready";
+                         } else if (hardware.readiness == Readiness::cooldown) {
+                             panel = "cooldown";
+                             cooldown_ms = std::to_string(hardware.remaining_ms);
+                         } else if (hardware.readiness == Readiness::recovery_required) {
+                             panel = "recovery";
+                         }
+                     } catch (const std::exception&) {
+                         // A failed advisory read must not disable frame controls.
+                     }
+#endif
                     const auto displayed = status.displayed
                         ? "\"" + std::to_string(*status.displayed) + "\"" : "null";
-                    const auto next_change = status.next_change
+                     const bool manual_only = status.next_change
+                         == inkhibit::album::paused_rotation_deadline;
+                     const auto next_change = status.next_change && !manual_only
                         ? std::to_string(std::chrono::duration_cast<std::chrono::seconds>(
                             status.next_change->time_since_epoch()).count()) : "null";
                     response.set_content(std::string("{\"ready\":") + boolean(status.ready)
                         + ",\"busy\":" + boolean(status.busy)
                         + ",\"error\":" + boolean(status.error)
                         + ",\"canNext\":" + boolean(status.can_next)
-                        + ",\"canPrevious\":" + boolean(status.can_previous)
-                        + ",\"displayed\":" + displayed
+                         + ",\"canPrevious\":" + boolean(status.can_previous)
+                         + ",\"canCancel\":" + boolean(status.can_cancel)
+                         + ",\"intervalPending\":" + boolean(status.interval_pending)
+                         + ",\"phase\":\"" + phase + "\""
+                         + ",\"panel\":\"" + panel + "\""
+                         + ",\"cooldownRemainingMs\":" + cooldown_ms
+                         + ",\"displayed\":" + displayed
+                         + ",\"manualOnly\":" + boolean(manual_only)
                         + ",\"nextChange\":" + next_change
                         + ",\"intervalSeconds\":" + std::to_string(status.interval.count())
                         + "}\n", "application/json");
                     });
 
-            server.Post(R"(/api/frame/(next|previous|interval))",
+            server.Post(R"(/api/frame/(next|previous|interval|cancel))",
                     [&rotation, valid_album_host](const httplib::Request& request,
                         httplib::Response& response) {
                     // A cross-origin browser cannot send the custom header
@@ -360,16 +392,16 @@ int main(int argc, char** argv) {
                         if (parsed.ec != std::errc{} || parsed.ptr != end
                                 || interval < inkhibit::album::minimum_rotation_interval
                                 || interval > std::chrono::duration_cast<std::chrono::seconds>(
-                                    Clock::duration::max())
-                                || Clock::now() > Clock::time_point::max()
-                                    - std::chrono::duration_cast<Clock::duration>(interval)) {
+                                     Clock::duration::max())) {
                             response.status = 400;
                             response.set_content("Enter an interval of at least 3 minutes that fits the frame clock.\n",
                                 "text/plain");
                             return;
                         }
                         accepted = rotation->request_interval(interval);
-                    } else {
+                     } else if (action == "cancel") {
+                         accepted = rotation->request_cancel();
+                     } else {
                         accepted = rotation->request_navigation(action == "next"
                             ? inkhibit::album::RotationDirection::next
                             : inkhibit::album::RotationDirection::previous);

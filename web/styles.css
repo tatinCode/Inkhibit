@@ -231,7 +231,39 @@ canvas {
   gap: 8px;
 }
 
+.frame-change {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-block-size: 4.5rem;
+  margin-top: 8px;
+}
+
+#frame-change-status {
+  margin: 0;
+}
+
+#panel-status {
+  width: fit-content;
+  margin: 0 0 8px;
+}
+
+#panel-status::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-inline-end: 6px;
+  border-radius: 50%;
+  background: #737780;
+}
+
+#panel-status.panel-ready::before {
+  background: #287a43;
+}
+
 .frame-navigation .button,
+#frame-cancel,
 #frame-settings input,
 #frame-settings select,
 #frame-settings .button {

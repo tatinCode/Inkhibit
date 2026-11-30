@@ -14,6 +14,8 @@ namespace inkhibit::album {
     inline constexpr auto minimum_rotation_interval = std::chrono::minutes{3};
     inline constexpr auto default_rotation_interval = std::chrono::minutes{3};
     inline constexpr std::size_t maximum_rotation_history = 256;
+    inline constexpr auto paused_rotation_deadline =
+        std::chrono::system_clock::time_point::max();
 
     struct RotationSettings {
         std::chrono::seconds interval = default_rotation_interval;
@@ -48,7 +50,7 @@ namespace inkhibit::album {
         std::optional<std::size_t> history_position;
 
         // Absolute deadline so restarting does not reset the interval.
-        // Empty when no automatic change is scheduled.
+        // Empty before scheduling; paused_rotation_deadline for manual-only rotation.
         std::optional<std::chrono::system_clock::time_point> next_change;
     };
 
@@ -70,6 +72,11 @@ namespace inkhibit::album {
 
     std::optional<RotationTarget> previous_rotation_target(
             const RotationState& state);
+
+    // A deadline beyond the clock's range pauses automatic rotation.
+    std::chrono::system_clock::time_point rotation_deadline(
+            std::chrono::system_clock::time_point from,
+            std::chrono::seconds interval);
 
     // Call only after the selected image was successfully displayed.
     // State must not change between selection and this call.

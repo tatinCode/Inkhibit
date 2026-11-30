@@ -39,25 +39,6 @@ bool inactive(const RotationState& state)
             == state.history.at(*state.history_position);
 }
 
-Clock::time_point next_deadline(
-    Clock::time_point completed,
-    std::chrono::seconds interval)
-{
-    if (interval > std::chrono::duration_cast<std::chrono::seconds>(
-            Clock::duration::max())) {
-        throw std::invalid_argument("Rotation interval is too large");
-    }
-
-    const auto delay =
-        std::chrono::duration_cast<Clock::duration>(interval);
-
-    if (completed > Clock::time_point::max() - delay) {
-        throw std::invalid_argument("Rotation deadline is out of range");
-    }
-
-    return completed + delay;
-}
-
 void flush_pending(
     RotationStepState& state,
     const RotationStepCallbacks& callbacks) {
@@ -65,7 +46,7 @@ void flush_pending(
         // If reading time fails, retain the flag and retry later.
         const auto completed = callbacks.now();
 
-        state.rotation->next_change = next_deadline(
+        state.rotation->next_change = rotation_deadline(
             completed, state.rotation->settings.interval);
 
         state.completion_pending = false;
@@ -133,7 +114,8 @@ RotationStepResult run_rotation_step(
 
     // A wholly replaced album (including an observed empty album being
     // refilled) can show its first image without waiting on the old schedule.
-    if (updated.next_change && !updated.order.empty() && updated.history_position) {
+    if (updated.next_change && updated.next_change != paused_rotation_deadline
+            && !updated.order.empty() && updated.history_position) {
         const auto displayed = updated.history[*updated.history_position];
         if (std::find(updated.order.begin(), updated.order.end(), displayed) == updated.order.end()) {
             const std::unordered_set<ImageId> previous(
@@ -147,10 +129,7 @@ RotationStepResult run_rotation_step(
 
     const auto now = callbacks.now();
     if (command.interval && *command.interval != updated.settings.interval) {
-        if (*command.interval < minimum_rotation_interval) {
-            throw std::invalid_argument("Rotation interval must be at least 3 minutes");
-        }
-        const auto deadline = next_deadline(now, *command.interval);
+        const auto deadline = rotation_deadline(now, *command.interval);
         updated.settings.interval = *command.interval;
         if (updated.next_change) updated.next_change = deadline;
     }
@@ -205,6 +184,14 @@ RotationStepResult run_rotation_step(
     }
 
     const auto result = callbacks.display(target->id, stop_requested);
+
+    if (result == RotationDisplayResult::postponed) {
+        auto& rotation = *state.rotation;
+        rotation.next_change = rotation_deadline(callbacks.now(), rotation.settings.interval);
+        state.save_pending = true;
+        flush_pending(state, callbacks);
+        return RotationStepResult::waiting;
+    }
 
     if (result == RotationDisplayResult::cancelled) {
         if (!stop_requested.load()) {

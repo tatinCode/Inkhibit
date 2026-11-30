@@ -73,7 +73,7 @@ endif()
 set(rotation_step_cases
     first_start first_start_empty waiting overdue new_cycle shuffle_saved
     forward_history empty_album single_image reconcile deleted_current
-    replacement manual_commands
+    replacement manual_commands deadline_overflow
     save_before_display display_failure save_after_display clock_after_display
     stop invalid_display_result missing_callbacks invalid_state
 )
@@ -108,7 +108,8 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 set(rotation_display_cases
-    success stop_before invalid_image cooldown_retry cooldown_cancel
+    success stop_before invalid_image cooldown_retry deleted_during_cooldown
+    cancel_pending_change cooldown_cancel
     stop_before_refresh stop_during_refresh display_failure
 )
 foreach(case IN LISTS rotation_display_cases)
@@ -129,7 +130,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 set(rotation_worker_cases
-    constructor_validation stop_before_run first_display frame_commands resume_waiting
+    constructor_validation stop_before_run first_display frame_commands cancel_cooldown resume_waiting resume_paused
     album_change_wakes stop_cancels_display error_backoff stop_during_backoff
     corrupt_state
 )
@@ -330,7 +331,7 @@ endforeach()
 set(guard_cases
     initial_uptime lifecycle begin_twice complete_idempotent rechecks_state
     lock_process cooldown_process interrupted_process invalid_state
-    negative_timestamp boot_change clock_failure nonregular_state
+    negative_timestamp boot_change panel_status clock_failure nonregular_state
     symlinks oversized_state
 )
 foreach(case IN LISTS guard_cases)

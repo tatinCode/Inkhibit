@@ -193,21 +193,7 @@ namespace inkhibit::album {
                     "Rotation target is no longer selectable");
         }
 
-        using Clock = std::chrono::system_clock;
-
-        // Check before converting seconds into the clock's finer duration.
-        if (state.settings.interval
-                > std::chrono::duration_cast<std::chrono::seconds>(
-                    Clock::duration::max())) {
-            throw std::invalid_argument("Rotation interval is too large");
-        }
-
-        const auto delay =
-            std::chrono::duration_cast<Clock::duration>(state.settings.interval);
-
-        if (completed_at > Clock::time_point::max() - delay) {
-            throw std::invalid_argument("Rotation deadline is out of range");
-        }
+        const auto deadline = rotation_deadline(completed_at, state.settings.interval);
 
         // Build a replacement so allocation failures leave state unchanged.
         auto updated = state;
@@ -237,9 +223,25 @@ namespace inkhibit::album {
             updated.history_position = updated.history.size() - 1;
         }
 
-        updated.next_change = completed_at + delay;
+        updated.next_change = deadline;
         state = std::move(updated);
     }   // end of record_rotation_success
+
+    std::chrono::system_clock::time_point rotation_deadline(
+            std::chrono::system_clock::time_point from,
+            std::chrono::seconds interval)
+    {
+        using Clock = std::chrono::system_clock;
+        if (interval < minimum_rotation_interval
+                || interval > std::chrono::duration_cast<std::chrono::seconds>(
+                    Clock::duration::max())) {
+            throw std::invalid_argument("Rotation interval is out of range");
+        }
+
+        const auto delay = std::chrono::duration_cast<Clock::duration>(interval);
+        return from > paused_rotation_deadline - delay
+            ? paused_rotation_deadline : from + delay;
+    }
 
     void remove_missing_rotation_images(
             RotationState& state,
@@ -367,7 +369,7 @@ namespace inkhibit::album {
             std::chrono::system_clock::time_point now){
         validate_rotation_state(state);
 
-        if (state.order.empty()) {
+        if (state.order.empty() || state.next_change == paused_rotation_deadline) {
             return false;
         }
 
@@ -379,8 +381,8 @@ namespace inkhibit::album {
             return false;
         }
 
-        // First display, or no saved schedule: attempt immediately.
-        if (!current || !state.next_change) {
+        // First display normally has no deadline. Cancellation can postpone it too.
+        if (!state.next_change) {
             return true;
         }
 
@@ -390,6 +392,4 @@ namespace inkhibit::album {
     }   // end of rotation_change_due
 
 } // end of namespace inkhibit::album
-
-
 

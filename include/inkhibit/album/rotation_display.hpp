@@ -14,7 +14,8 @@ namespace inkhibit::album {
     RotationDisplayResult display_rotation_image(
         const std::filesystem::path& album_root,
         ImageId id,
-        const std::atomic<bool>& stop_requested);
+        const std::atomic<bool>& stop_requested,
+        const RotationDisplayControl& control = {});
 
 } // namespace inkhibit::album
 

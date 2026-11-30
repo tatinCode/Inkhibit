@@ -285,20 +285,17 @@ namespace inkhibit {
         }
     }
 
-    void DisplayGuard::enforce_cooldown() {
-        const auto contents = read_state(directory_fd_);
-        const std::uint64_t now = boottime_ms();
+    static PanelStatus inspect_status(const std::optional<std::string>& contents,
+            const std::string& boot_id, std::uint64_t now) {
 
         if (!contents) {
             /*
              * For a new state directory, wait until the Pi has been booted
              * for at least 180 seconds before the first update.
              */
-            if (now < cooldown_ms) {
-                throw_cooldown(cooldown_ms - now);
-            }
-
-            return;
+            return now < DisplayGuard::cooldown_ms
+                ? PanelStatus{PanelReadiness::cooldown, DisplayGuard::cooldown_ms - now}
+                : PanelStatus{PanelReadiness::ready};
         }
 
         std::istringstream input(*contents);
@@ -328,7 +325,35 @@ namespace inkhibit {
             && result.ptr == last;
         }
 
-        if (!valid || previous_boot != boot_id_ || phase == "active") {
+        if (!valid || previous_boot != boot_id || phase == "active") {
+            return {PanelReadiness::recovery_required};
+        }
+        if (now < not_before) {
+            return {PanelReadiness::cooldown, not_before - now};
+        }
+        return {PanelReadiness::ready};
+    }
+
+    PanelStatus DisplayGuard::status(const std::filesystem::path& state_directory) {
+        // State is replaced atomically. A snapshot must not contend with an
+        // exclusive display session or turn an interrupted marker into a timer.
+        const FileDescriptor directory(::open(state_directory.c_str(),
+            O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW));
+        std::optional<std::string> contents;
+        if (directory.get() >= 0) {
+            contents = read_state(directory.get());
+        } else if (errno != ENOENT) {
+            throw_errno("Opening display state directory");
+        }
+        return inspect_status(contents, read_boot_id(), boottime_ms());
+    }
+
+    void DisplayGuard::enforce_cooldown() {
+        const auto contents = read_state(directory_fd_);
+        const std::uint64_t now = boottime_ms();
+        const auto status = inspect_status(contents, boot_id_, now);
+
+        if (status.readiness == PanelReadiness::recovery_required) {
             /*
              * Persist recovery once. Subsequent attempts read an ordinary
              * cooldown rather than restarting the 180-second countdown.
@@ -342,8 +367,8 @@ namespace inkhibit {
                     );
         }
 
-        if (now < not_before) {
-            throw_cooldown(not_before - now);
+        if (status.readiness == PanelReadiness::cooldown) {
+            throw_cooldown(status.remaining_ms);
         }
     }
 

@@ -14,7 +14,7 @@ namespace inkhibit::album {
     RotationWorker::RotationWorker(
             AlbumStore& store,
             const std::filesystem::path& album_root,
-            RotationDisplay display,
+            ControlledRotationDisplay display,
             RotationErrorHandler report_error)
         : store_(store),
         album_root_(std::filesystem::absolute(album_root)),
@@ -61,19 +61,35 @@ namespace inkhibit::album {
                     ? status_.can_next : status_.can_previous)) {
             return false;
         }
-        command_ = RotationCommand{direction, std::nullopt};
+        navigation_ = direction;
         status_.busy = true;
+        status_.phase = RotationPhase::preparing;
         changed_.notify_one();
         return true;
     }
 
     bool RotationWorker::request_interval(std::chrono::seconds interval) {
         const std::lock_guard<std::mutex> lock(mutex_);
-        if (stop_requested_.load() || !status_.ready || status_.busy) {
+        if (stop_requested_.load() || !status_.ready
+                || interval < minimum_rotation_interval
+                || interval > std::chrono::duration_cast<std::chrono::seconds>(
+                    std::chrono::system_clock::duration::max())) {
             return false;
         }
-        command_ = RotationCommand{std::nullopt, interval};
+        pending_interval_ = interval;
+        status_.interval_pending = true;
         status_.busy = true;
+        changed_.notify_one();
+        return true;
+    }
+
+    bool RotationWorker::request_cancel() {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        if (stop_requested_.load() || !status_.can_cancel) {
+            return false;
+        }
+        cancel_requested_ = true;
+        status_.can_cancel = false;
         changed_.notify_one();
         return true;
     }
@@ -96,19 +112,27 @@ namespace inkhibit::album {
             save_rotation_state(album_root_, rotation);
         };
 
-        callbacks.display = [this](ImageId id, const std::atomic<bool>& stop) {
-            {
-                const std::lock_guard<std::mutex> lock(mutex_);
-                status_.busy = true;
-            }
-            return display_(id, stop);
+        RotationDisplayControl control;
+        control.begin_attempt = [this] {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            if (cancel_requested_ || stop_requested_.load()) return false;
+            status_.can_cancel = false;
+            status_.phase = RotationPhase::refreshing;
+            return true;
         };
-
+        control.wait_for_cooldown = [this](std::chrono::milliseconds delay) {
+            std::unique_lock<std::mutex> lock(mutex_);
+            status_.phase = RotationPhase::cooldown;
+            status_.can_cancel = !cancel_requested_ && !stop_requested_.load();
+            return !changed_.wait_for(lock, delay, [this] {
+                return cancel_requested_ || stop_requested_.load();
+            });
+        };
         callbacks.now = [] {
             return std::chrono::system_clock::now();
         };
 
-        const auto publish_status = [&](bool error) {
+        const auto make_snapshot = [&](bool error) {
             RotationStatus snapshot;
             snapshot.error = error;
             if (state.rotation) {
@@ -123,8 +147,35 @@ namespace inkhibit::album {
                 snapshot.can_previous = previous_rotation_target(rotation).has_value();
                 if (snapshot.can_next) snapshot.next_change = rotation.next_change;
             }
+            return snapshot;
+        };
+
+        callbacks.display = [&, this](ImageId id, const std::atomic<bool>& stop) {
+            auto snapshot = make_snapshot(false);
+            {
+                const std::lock_guard<std::mutex> lock(mutex_);
+                snapshot.busy = true;
+                snapshot.phase = RotationPhase::preparing;
+                snapshot.interval_pending = pending_interval_.has_value();
+                status_ = snapshot;
+            }
+            const auto result = display_(id, stop, control);
             const std::lock_guard<std::mutex> lock(mutex_);
-            snapshot.busy = command_.has_value();
+            status_.can_cancel = false;
+            status_.phase = RotationPhase::preparing;
+            if (result == RotationDisplayResult::cancelled && cancel_requested_ && !stop.load()) {
+                return RotationDisplayResult::postponed;
+            }
+            return result;
+        };
+
+        const auto publish_status = [&](bool error) {
+            auto snapshot = make_snapshot(error);
+            const std::lock_guard<std::mutex> lock(mutex_);
+            snapshot.interval_pending = pending_interval_.has_value();
+            snapshot.busy = navigation_.has_value() || snapshot.interval_pending;
+            if (snapshot.busy) snapshot.phase = RotationPhase::preparing;
+            cancel_requested_ = false;
             status_ = snapshot;
         };
 
@@ -143,9 +194,9 @@ namespace inkhibit::album {
             {
                 const std::lock_guard<std::mutex> lock(mutex_);
                 album_changed_ = false;
-                if (command_) {
-                    command = *command_;
-                    command_.reset();
+                command.direction = std::exchange(navigation_, std::nullopt);
+                if (!command.direction) {
+                    command.interval = std::exchange(pending_interval_, std::nullopt);
                 }
             }
 
@@ -167,10 +218,12 @@ namespace inkhibit::album {
                 std::unique_lock<std::mutex> lock(mutex_);
 
                 const auto wake_requested = [this] {
-                    return stop_requested_.load() || album_changed_ || command_.has_value();
+                    return stop_requested_.load() || album_changed_
+                        || navigation_.has_value() || pending_interval_.has_value();
                 };
 
-                if (result == RotationStepResult::waiting) {
+                 if (result == RotationStepResult::waiting
+                         && state.rotation->next_change != paused_rotation_deadline) {
                     changed_.wait_until(
                             lock, state.rotation->next_change.value(),
                             wake_requested);
