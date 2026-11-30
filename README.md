@@ -354,16 +354,20 @@ update through the worker. **Previous** is available only when an earlier image
 is still in the album. A pending request can wait for the hardware cooldown;
 it does not interrupt or bypass a refresh. Gallery selection and the separate
 browser preview slideshow do not send frame commands.
+A queued photo deleted during cooldown is skipped rather than refreshed.
 
 Save an interval in minutes, hours, days, or 30-day months. Changing a saved
 interval starts a new countdown from when the worker applies it. Existing
-saved intervals are preserved until changed. Shuffle and ordering controls
-are not available yet.
+saved intervals are preserved until changed. If a deadline would exceed the
+clock's range, automatic rotation pauses, but **Next** and **Previous** still
+work when available. Saving a normal interval restores automatic rotation.
+Shuffle and ordering controls are not available yet.
 
 The hardware build exposes `GET /api/frame` and
 `POST /api/frame/{next,previous,interval}` when album mode is enabled.
 Commands require `X-Inkhibit-Frame: 1`; the interval body is a decimal count
-of seconds. `202 Accepted` means the worker received the request, not that
+of seconds. When automatic rotation is paused, frame status reports
+`manualOnly: true` and `nextChange: null`. `202 Accepted` means the worker received the request, not that
 the panel has refreshed; `409 Conflict` means it was busy or the action was
 unavailable. These endpoints are for trusted-LAN use only.
 

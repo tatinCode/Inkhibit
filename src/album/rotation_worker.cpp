@@ -170,7 +170,8 @@ namespace inkhibit::album {
                     return stop_requested_.load() || album_changed_ || command_.has_value();
                 };
 
-                if (result == RotationStepResult::waiting) {
+                 if (result == RotationStepResult::waiting
+                         && state.rotation->next_change != paused_rotation_deadline) {
                     changed_.wait_until(
                             lock, state.rotation->next_change.value(),
                             wake_requested);

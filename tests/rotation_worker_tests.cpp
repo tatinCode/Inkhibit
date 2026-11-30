@@ -335,6 +335,54 @@ void resume_waiting()
     REQUIRE(reloaded->next_change == deadline);
 }
 
+void resume_paused()
+{
+    TemporaryDirectory directory;
+    album::AlbumStore store(directory.path);
+    add_images(store, 2);
+
+    album::RotationState saved;
+    saved.order = {1, 2};
+    saved.remaining = {2};
+    saved.history = {1};
+    saved.history_position = 0;
+    saved.settings.interval = std::chrono::duration_cast<std::chrono::seconds>(
+        Clock::duration::max());
+    saved.next_change = album::paused_rotation_deadline;
+    album::save_rotation_state(directory.path, saved);
+
+    Recorder recorder;
+    album::RotationWorker worker(
+        store, directory.path, recorder.display(), recorder.errors_handler());
+    Running running(worker);
+    const auto await_status = [&](auto predicate) {
+        const auto deadline = Steady::now() + prompt;
+        do {
+            const auto status = worker.status();
+            if (status.ready && !status.busy && predicate(status)) return true;
+            std::this_thread::sleep_for(5ms);
+        } while (Steady::now() < deadline);
+        return false;
+    };
+
+    REQUIRE(await_status([](auto s) {
+        return s.displayed == 1 && s.next_change == album::paused_rotation_deadline;
+    }));
+    REQUIRE(recorder.snapshot_displays().empty());
+    REQUIRE(worker.request_navigation(album::RotationDirection::next));
+    REQUIRE(await_status([](auto s) {
+        return s.displayed == 2 && s.next_change == album::paused_rotation_deadline;
+    }));
+    REQUIRE(worker.request_interval(3min));
+    REQUIRE(await_status([](auto s) {
+        return s.interval == 3min && s.next_change
+            && s.next_change < album::paused_rotation_deadline;
+    }));
+    REQUIRE(running.stop() < prompt);
+    REQUIRE(recorder.snapshot_displays() == Ids{2});
+    REQUIRE(recorder.snapshot_errors().empty());
+}
+
 void album_change_wakes()
 {
     TemporaryDirectory directory;
@@ -497,6 +545,7 @@ int main(int argc, char** argv)
             {"first_display", first_display},
             {"frame_commands", frame_commands},
             {"resume_waiting", resume_waiting},
+            {"resume_paused", resume_paused},
             {"album_change_wakes", album_change_wakes},
             {"stop_cancels_display", stop_cancels_display},
             {"error_backoff", error_backoff},

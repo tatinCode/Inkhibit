@@ -35,6 +35,11 @@ RotationDisplayResult display_rotation_image(
         try {
             Display display;
 
+            // The decoded frame may predate a cooldown wait and an album deletion.
+            if (!std::filesystem::is_regular_file(path)) {
+                throw std::runtime_error("Rotation image is no longer in the album");
+            }
+
             if (stop_requested.load()) {
                 return RotationDisplayResult::cancelled;
             }

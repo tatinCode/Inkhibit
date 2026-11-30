@@ -241,8 +241,9 @@ function renderFrame() {
     const units = [...frameUnit.options].reverse();
     const unit = units.find((option) => status.intervalSeconds % Number(option.value) === 0);
     const amount = unit ? status.intervalSeconds / Number(unit.value) : status.intervalSeconds;
-    const next = status.nextChange === null ? ""
-      : ` Next scheduled change: ${new Date(status.nextChange * 1000).toLocaleString()}.`;
+    const next = status.manualOnly ? " Automatic rotation is paused. Use Next or Previous to change the frame."
+      : status.nextChange === null ? ""
+        : ` Next scheduled change: ${new Date(status.nextChange * 1000).toLocaleString()}.`;
     frameSchedule.textContent = `Interval: ${amount} ${unit ? unit.textContent.toLowerCase() : "seconds"}.${next}`;
     if (!frameIntervalInitialized) {
       frameIntervalInitialized = true;

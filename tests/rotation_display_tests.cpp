@@ -180,13 +180,6 @@ void cooldown_retry()
     auto& fake = fake_display::controls();
     fake.steps = {{Outcome::cooldown, 250}, {Outcome::cooldown, 1}};
 
-    // The frame is prepared once: deleting the file during cooldown does not
-    // affect the retry.
-    fake.on_show = [&path] {
-        std::error_code ignored;
-        fs::remove(path, ignored);
-    };
-
     const auto begin = Steady::now();
     REQUIRE(album::display_rotation_image(directory.path, 3, stop)
         == Result::displayed);
@@ -200,6 +193,26 @@ void cooldown_retry()
     REQUIRE(fake.shown[0] == expected);
     REQUIRE(elapsed >= 250ms);
     REQUIRE(elapsed < 5s);
+}
+
+void deleted_during_cooldown()
+{
+    TemporaryDirectory directory;
+    const auto path = directory.path / "1.png";
+    write_bytes(path, album_fixture::png());
+    std::atomic<bool> stop{false};
+
+    auto& fake = fake_display::controls();
+    fake.steps = {{Outcome::cooldown, 1}};
+    fake.on_show = [&] {
+        if (fake.show_calls == 1) REQUIRE(fs::remove(path));
+    };
+
+    expect_throw<std::runtime_error>([&] {
+        album::display_rotation_image(directory.path, 1, stop);
+    });
+    REQUIRE(fake.show_calls == 1);
+    REQUIRE(fake.shown.empty());
 }
 
 void cooldown_cancel()
@@ -297,6 +310,7 @@ int main(int argc, char** argv)
             {"stop_before", stop_before},
             {"invalid_image", invalid_image},
             {"cooldown_retry", cooldown_retry},
+            {"deleted_during_cooldown", deleted_during_cooldown},
             {"cooldown_cancel", cooldown_cancel},
             {"stop_before_refresh", stop_before_refresh},
             {"stop_during_refresh", stop_during_refresh},

@@ -361,14 +361,12 @@ void history_limit()
 void deadline_limits()
 {
     auto state = example();
-    const auto before = state;
-    expect_invalid([&] {
-        album::record_rotation_success(state,
-            *album::next_rotation_target(state), Clock::time_point::max());
-    });
-    require_same(state, before);
+    album::record_rotation_success(state,
+        *album::next_rotation_target(state), Clock::time_point::max());
+    REQUIRE(state.next_change == Clock::time_point::max());
 
     // The last representable deadline itself is allowed.
+    state = example();
     const auto delay = std::chrono::duration_cast<Clock::duration>(
         state.settings.interval);
     album::record_rotation_success(state,
@@ -659,7 +657,7 @@ void due_deadline()
         require_due(state, Clock::time_point::min(), true);
         state.next_change = Clock::time_point::max();
         require_due(state, Clock::time_point::max() - tick, false);
-        require_due(state, Clock::time_point::max(), true);
+        require_due(state, Clock::time_point::max(), false);
     }
 }
 

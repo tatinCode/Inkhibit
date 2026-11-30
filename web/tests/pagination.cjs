@@ -34,7 +34,10 @@ async function main() {
       request.on("end", () => {
         const action = request.url.split("/").at(-1);
         frameCommands.push([action, body]);
-        if (action === "interval") frame.intervalSeconds = Number(body);
+        if (action === "interval") {
+          frame.intervalSeconds = Number(body);
+          frame.manualOnly = false;
+        }
         if (action === "next") {
           frame.displayed = "2";
           frame.canPrevious = true;
@@ -350,7 +353,7 @@ async function main() {
     assert.equal(await page.locator(".collection-item.selected").getAttribute("data-artwork-id"), "9007199254740993");
 
     frame = { ready: true, busy: false, error: false, canNext: true, canPrevious: false,
-      displayed: "1", intervalSeconds: 180, nextChange: null };
+      displayed: "1", intervalSeconds: 180, nextChange: null, manualOnly: true };
     album.set("1", tinyPng);
     album.set("2", tinyPng);
     await page.locator("#logout").click();
@@ -358,6 +361,7 @@ async function main() {
     await page.getByRole("button", { name: "Enter your gallery" }).click();
     await openView("Frame", "frame");
     await page.getByText("On the frame: Artwork 1.", { exact: true }).waitFor();
+    await page.getByText(/Automatic rotation is paused/).waitFor();
     await page.locator("#frame-preview").waitFor();
     assert.equal(await page.locator("#frame-preview").getAttribute("src"), "/api/album/1");
     await openView("Gallery", "gallery");

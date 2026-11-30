@@ -320,7 +320,9 @@ int main(int argc, char** argv) {
                     const auto boolean = [](bool value) { return value ? "true" : "false"; };
                     const auto displayed = status.displayed
                         ? "\"" + std::to_string(*status.displayed) + "\"" : "null";
-                    const auto next_change = status.next_change
+                     const bool manual_only = status.next_change
+                         == inkhibit::album::paused_rotation_deadline;
+                     const auto next_change = status.next_change && !manual_only
                         ? std::to_string(std::chrono::duration_cast<std::chrono::seconds>(
                             status.next_change->time_since_epoch()).count()) : "null";
                     response.set_content(std::string("{\"ready\":") + boolean(status.ready)
@@ -328,7 +330,8 @@ int main(int argc, char** argv) {
                         + ",\"error\":" + boolean(status.error)
                         + ",\"canNext\":" + boolean(status.can_next)
                         + ",\"canPrevious\":" + boolean(status.can_previous)
-                        + ",\"displayed\":" + displayed
+                         + ",\"displayed\":" + displayed
+                         + ",\"manualOnly\":" + boolean(manual_only)
                         + ",\"nextChange\":" + next_change
                         + ",\"intervalSeconds\":" + std::to_string(status.interval.count())
                         + "}\n", "application/json");
@@ -360,9 +363,7 @@ int main(int argc, char** argv) {
                         if (parsed.ec != std::errc{} || parsed.ptr != end
                                 || interval < inkhibit::album::minimum_rotation_interval
                                 || interval > std::chrono::duration_cast<std::chrono::seconds>(
-                                    Clock::duration::max())
-                                || Clock::now() > Clock::time_point::max()
-                                    - std::chrono::duration_cast<Clock::duration>(interval)) {
+                                     Clock::duration::max())) {
                             response.status = 400;
                             response.set_content("Enter an interval of at least 3 minutes that fits the frame clock.\n",
                                 "text/plain");

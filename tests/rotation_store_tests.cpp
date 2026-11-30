@@ -359,10 +359,15 @@ void deadline_bounds()
         write_file(path, replace_once(valid_text(), "deadline 1 360000",
             "deadline 1 " + std::to_string(seconds.count())));
         auto expected = example();
-        expected.next_change = Clock::time_point{
-            std::chrono::duration_cast<Clock::duration>(seconds)};
+        expected.next_change = seconds == maximum ? Clock::time_point::max()
+            : Clock::time_point{std::chrono::duration_cast<Clock::duration>(seconds)};
         require_loaded(directory.path, expected);
     }
+
+    auto saturated = example();
+    saturated.next_change = Clock::time_point::max();
+    album::save_rotation_state(directory.path, saturated);
+    require_loaded(directory.path, saturated);
 
     if (maximum < std::chrono::seconds::max()) {
         write_file(path, replace_once(valid_text(), "deadline 1 360000",
