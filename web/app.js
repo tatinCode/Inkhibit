@@ -229,6 +229,9 @@ function renderPanelStatus(status) {
     : status.panel === "recovery" ? "Busy or awaiting recovery cooldown"
     : "Readiness unavailable";
   panelStatusText.textContent = `Panel: ${label}`;
+  panelStatusText.classList.toggle("panel-ready",
+    status.panel === "ready" && !status.busy
+      && status.phase !== "cooldown" && status.phase !== "refreshing");
 }
 
 function renderFrame() {

@@ -408,15 +408,19 @@ async function main() {
     assert.deepEqual(frameCommands, [["next", ""], ["previous", ""], ["interval", "7200"]]);
 
     const panel = page.locator("#panel-status");
+    const dotColor = () => panel.evaluate((badge) => getComputedStyle(badge, "::before").backgroundColor);
     Object.assign(frame, { panel: "cooldown", cooldownRemainingMs: 102000 });
     await page.getByText("Panel: Cooling down · 1:42 left", { exact: true }).waitFor();
+    assert.equal(await dotColor(), "rgb(115, 119, 128)");
     assert.equal(await page.locator("#frame-next").isEnabled(), true);
     Object.assign(frame, { panel: "ready", cooldownRemainingMs: null });
     await page.getByText("Panel: Ready to refresh", { exact: true }).waitFor();
+    assert.equal(await dotColor(), "rgb(40, 122, 67)");
 
     holdNext = true;
     await page.locator("#frame-next").click();
     await page.getByText("Panel: Refresh queued · 1:42 left", { exact: true }).waitFor();
+    assert.equal(await dotColor(), "rgb(115, 119, 128)");
     const cancel = page.getByRole("button", { name: "Cancel pending change" });
     assert.equal(await cancel.isEnabled(), true);
     assert.equal(await page.locator("#frame-next").isDisabled(), true);

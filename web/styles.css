@@ -240,6 +240,20 @@ canvas {
   margin: 0 0 8px;
 }
 
+#panel-status::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-inline-end: 6px;
+  border-radius: 50%;
+  background: #737780;
+}
+
+#panel-status.panel-ready::before {
+  background: #287a43;
+}
+
 .frame-navigation .button,
 #frame-settings input,
 #frame-settings select,
