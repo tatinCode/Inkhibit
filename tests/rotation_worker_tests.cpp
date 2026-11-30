@@ -80,10 +80,15 @@ struct Recorder {
     // Decides each display outcome; may throw. Called without the mutex held.
     std::function<album::RotationDisplayResult(
         album::ImageId, const std::atomic<bool>&)> behavior;
+    std::function<bool(album::ImageId, const album::RotationDisplayControl&)> before_refresh;
 
-    album::RotationDisplay display()
+    album::ControlledRotationDisplay display()
     {
-        return [this](album::ImageId id, const std::atomic<bool>& stop) {
+        return [this](album::ImageId id, const std::atomic<bool>& stop,
+                const album::RotationDisplayControl& control) {
+            if ((before_refresh && !before_refresh(id, control)) || !control.begin_attempt()) {
+                return album::RotationDisplayResult::cancelled;
+            }
             {
                 const std::lock_guard<std::mutex> lock(mutex);
                 displays.push_back(id);
@@ -288,18 +293,76 @@ void frame_commands()
     REQUIRE(worker.request_navigation(album::RotationDirection::next));
     REQUIRE(recorder.wait([](Recorder& r) { return r.displays.size() == 2; }));
     REQUIRE(worker.status().busy);
+    REQUIRE(worker.status().phase == album::RotationPhase::refreshing);
     REQUIRE(worker.status().displayed == 1);
     REQUIRE(!worker.request_navigation(album::RotationDirection::next));
-    REQUIRE(!worker.request_interval(3min));
+    REQUIRE(!worker.request_cancel());
+    REQUIRE(worker.request_interval(2h));
+    REQUIRE(worker.request_interval(3h));
+    REQUIRE(worker.status().interval == 1h);
+    REQUIRE(worker.status().interval_pending);
     release_second.store(true);
-    REQUIRE(await_status([](auto s) { return !s.busy && s.displayed == 2 && s.can_previous; }));
+    REQUIRE(await_status([](auto s) {
+        return !s.busy && s.displayed == 2 && s.can_previous && s.interval == 3h;
+    }));
     REQUIRE(worker.request_navigation(album::RotationDirection::previous));
     REQUIRE(await_status([](auto s) { return !s.busy && s.displayed == 1; }));
     running.stop();
     REQUIRE(recorder.snapshot_displays() == (Ids{1, 2, 1}));
     REQUIRE(recorder.snapshot_errors().empty());
     const auto saved = album::load_rotation_state(directory.path);
-    REQUIRE(saved && saved->settings.interval == 1h);
+    REQUIRE(saved && saved->settings.interval == 3h);
+}
+
+void cancel_cooldown()
+{
+    TemporaryDirectory directory;
+    album::AlbumStore store(directory.path);
+    add_images(store, 2);
+    album::RotationState saved;
+    saved.order = {1, 2};
+    saved.remaining = {2};
+    saved.history = {1};
+    saved.history_position = 0;
+    saved.next_change = Clock::now() - 1min; // Automatic rotation already due.
+    album::save_rotation_state(directory.path, saved);
+
+    Recorder recorder;
+    recorder.before_refresh = [](auto, const auto& control) {
+        return control.wait_for_cooldown(30s);
+    };
+    album::RotationWorker worker(
+        store, directory.path, recorder.display(), recorder.errors_handler());
+    Running running(worker);
+    const auto await_status = [&](auto predicate) {
+        const auto deadline = Steady::now() + prompt;
+        while (Steady::now() < deadline) {
+            if (predicate(worker.status())) return true;
+            std::this_thread::sleep_for(5ms);
+        }
+        return false;
+    };
+
+    REQUIRE(await_status([](auto s) { return s.can_cancel; }));
+    REQUIRE(worker.status().phase == album::RotationPhase::cooldown);
+    REQUIRE(worker.request_interval(10min));
+    REQUIRE(worker.request_cancel());
+    REQUIRE(!worker.request_cancel());
+    REQUIRE(await_status([](auto s) {
+        return !s.busy && s.displayed == 1 && s.interval == 10min;
+    }));
+    REQUIRE(worker.status().next_change > Clock::now() + 9min);
+    REQUIRE(worker.request_navigation(album::RotationDirection::next));
+    REQUIRE(await_status([](auto s) { return s.can_cancel; }));
+    REQUIRE(worker.request_cancel());
+    REQUIRE(await_status([](auto s) { return !s.busy && s.displayed == 1; }));
+    REQUIRE(running.stop() < prompt);
+    REQUIRE(recorder.snapshot_displays().empty());
+    REQUIRE(recorder.snapshot_errors().empty());
+    const auto reloaded = album::load_rotation_state(directory.path);
+    REQUIRE(reloaded && reloaded->history == Ids{1});
+    REQUIRE(reloaded->settings.interval == 10min);
+    REQUIRE(reloaded->next_change > Clock::now() + 9min);
 }
 
 void resume_waiting()
@@ -544,6 +607,7 @@ int main(int argc, char** argv)
             {"stop_before_run", stop_before_run},
             {"first_display", first_display},
             {"frame_commands", frame_commands},
+            {"cancel_cooldown", cancel_cooldown},
             {"resume_waiting", resume_waiting},
             {"resume_paused", resume_paused},
             {"album_change_wakes", album_change_wakes},

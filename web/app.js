@@ -56,6 +56,7 @@ const viewNavLinks = [...document.querySelectorAll(".view-nav a")];
 const frameSchedule = document.querySelector("#frame-schedule");
 const framePrevious = document.querySelector("#frame-previous");
 const frameNext = document.querySelector("#frame-next");
+const frameCancel = document.querySelector("#frame-cancel");
 const frameSettings = document.querySelector("#frame-settings");
 const frameInterval = document.querySelector("#frame-interval");
 const frameUnit = document.querySelector("#frame-unit");
@@ -226,13 +227,19 @@ function renderFrame() {
       framePreview.alt = "";
     }
   }
-  const ready = signedIn && status?.ready && !status.busy && !frameSending;
-  framePrevious.disabled = !ready || !status.canPrevious;
-  frameNext.disabled = !ready || !status.canNext;
-  frameInterval.disabled = frameUnit.disabled = frameSave.disabled = !ready;
+  const ready = signedIn && status?.ready;
+  const canNavigate = ready && !status.busy && !frameSending;
+  framePrevious.disabled = !canNavigate || !status.canPrevious;
+  frameNext.disabled = !canNavigate || !status.canNext;
+  frameCancel.hidden = !signedIn || !status?.canCancel;
+  frameCancel.disabled = frameCancel.hidden || frameSending;
+  frameInterval.disabled = frameUnit.disabled = !ready;
+  frameSave.disabled = !ready || frameSending;
   const displayed = status?.displayed ? `On the frame: Artwork ${status.displayed}.` : "No album artwork shown yet.";
   const message = !status ? frameUnavailable
-    : status.busy ? `${displayed} Working or waiting for panel cooldown…`
+    : status.phase === "cooldown" ? `${displayed} Waiting for panel cooldown…`
+    : status.phase === "refreshing" ? `${displayed} Refreshing the panel…`
+    : status.busy ? `${displayed} Working…`
     : status.error ? `${displayed} The frame reported an error. Check the server log.`
     : !status.ready ? "The frame is starting…" : displayed;
   if (frameStatusText.textContent !== message) frameStatusText.textContent = message;
@@ -244,7 +251,8 @@ function renderFrame() {
     const next = status.manualOnly ? " Automatic rotation is paused. Use Next or Previous to change the frame."
       : status.nextChange === null ? ""
         : ` Next scheduled change: ${new Date(status.nextChange * 1000).toLocaleString()}.`;
-    frameSchedule.textContent = `Interval: ${amount} ${unit ? unit.textContent.toLowerCase() : "seconds"}.${next}`;
+    const pending = status.intervalPending ? " Interval change queued." : "";
+    frameSchedule.textContent = `Interval: ${amount} ${unit ? unit.textContent.toLowerCase() : "seconds"}.${next}${pending}`;
     if (!frameIntervalInitialized) {
       frameIntervalInitialized = true;
       frameUnit.value = unit?.value ?? "60";
@@ -288,7 +296,9 @@ function setFrameFeedback(message, error = false) {
 }
 
 async function sendFrameCommand(command, body = "") {
-  if (!signedIn || frameSending || !frameStatus?.ready || frameStatus.busy) return;
+  if (!signedIn || frameSending || !frameStatus) return;
+  if (command === "cancel" ? !frameStatus.canCancel
+    : !frameStatus.ready || (command !== "interval" && frameStatus.busy)) return;
   const session = sessionVersion;
   frameSending = true;
   setFrameFeedback("Sending request…");
@@ -301,10 +311,22 @@ async function sendFrameCommand(command, body = "") {
     });
     if (session !== sessionVersion) return;
     if (response.status === 202) {
-      frameStatus.busy = true;
-      setFrameFeedback("Request accepted. Watch frame status for the result.");
+      const waitingForUpdate = frameStatus.phase === "cooldown" || frameStatus.phase === "refreshing";
+      if (command === "cancel") {
+        frameStatus.canCancel = false;
+        setFrameFeedback("Cancellation accepted. The automatic countdown will restart.");
+      } else if (command === "interval") {
+        setFrameFeedback(waitingForUpdate
+          ? "Interval queued; applies after the pending update ends."
+          : "Interval change accepted.");
+      } else {
+        frameStatus.busy = true;
+        frameStatus.phase = "preparing";
+        setFrameFeedback("Request accepted. Watch frame status for the result.");
+      }
     } else if (response.status === 409) {
-      setFrameFeedback("The frame is busy or that action is not available.", true);
+      setFrameFeedback(command === "cancel" ? "The pending change can no longer be cancelled."
+        : "The frame is busy or that action is not available.", true);
     } else if (response.status === 400) {
       setFrameFeedback("Enter an interval of at least 3 minutes that fits the frame clock.", true);
     } else {
@@ -325,6 +347,7 @@ async function sendFrameCommand(command, body = "") {
 
 framePrevious.addEventListener("click", () => void sendFrameCommand("previous"));
 frameNext.addEventListener("click", () => void sendFrameCommand("next"));
+frameCancel.addEventListener("click", () => void sendFrameCommand("cancel"));
 frameSettings.addEventListener("submit", (event) => {
   event.preventDefault();
   const seconds = frameInterval.valueAsNumber * Number(frameUnit.value);

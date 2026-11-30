@@ -381,8 +381,8 @@ namespace inkhibit::album {
             return false;
         }
 
-        // First display, or no saved schedule: attempt immediately.
-        if (!current || !state.next_change) {
+        // First display normally has no deadline. Cancellation can postpone it too.
+        if (!state.next_change) {
             return true;
         }
 
@@ -392,5 +392,4 @@ namespace inkhibit::album {
     }   // end of rotation_change_due
 
 } // end of namespace inkhibit::album
-
 

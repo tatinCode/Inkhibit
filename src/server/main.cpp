@@ -253,9 +253,10 @@ int main(int argc, char** argv) {
                     album_root,
                     [album_root](
                         inkhibit::album::ImageId id,
-                        const std::atomic<bool>& stop_requested) {
-                    return inkhibit::album::display_rotation_image(
-                            album_root, id, stop_requested);
+                         const std::atomic<bool>& stop_requested,
+                         const inkhibit::album::RotationDisplayControl& control) {
+                     return inkhibit::album::display_rotation_image(
+                             album_root, id, stop_requested, control);
                     },
                     [](const std::string& message) {
                     std::cerr << "inkhibit-server: Rotation: "
@@ -316,8 +317,12 @@ int main(int argc, char** argv) {
                         response.status = 404;
                         return;
                     }
-                    const auto status = rotation->status();
-                    const auto boolean = [](bool value) { return value ? "true" : "false"; };
+                     const auto status = rotation->status();
+                     const auto boolean = [](bool value) { return value ? "true" : "false"; };
+                     using Phase = inkhibit::album::RotationPhase;
+                     const char* phase = status.phase == Phase::cooldown ? "cooldown"
+                         : status.phase == Phase::refreshing ? "refreshing"
+                         : status.phase == Phase::preparing ? "preparing" : "idle";
                     const auto displayed = status.displayed
                         ? "\"" + std::to_string(*status.displayed) + "\"" : "null";
                      const bool manual_only = status.next_change
@@ -329,7 +334,10 @@ int main(int argc, char** argv) {
                         + ",\"busy\":" + boolean(status.busy)
                         + ",\"error\":" + boolean(status.error)
                         + ",\"canNext\":" + boolean(status.can_next)
-                        + ",\"canPrevious\":" + boolean(status.can_previous)
+                         + ",\"canPrevious\":" + boolean(status.can_previous)
+                         + ",\"canCancel\":" + boolean(status.can_cancel)
+                         + ",\"intervalPending\":" + boolean(status.interval_pending)
+                         + ",\"phase\":\"" + phase + "\""
                          + ",\"displayed\":" + displayed
                          + ",\"manualOnly\":" + boolean(manual_only)
                         + ",\"nextChange\":" + next_change
@@ -337,7 +345,7 @@ int main(int argc, char** argv) {
                         + "}\n", "application/json");
                     });
 
-            server.Post(R"(/api/frame/(next|previous|interval))",
+            server.Post(R"(/api/frame/(next|previous|interval|cancel))",
                     [&rotation, valid_album_host](const httplib::Request& request,
                         httplib::Response& response) {
                     // A cross-origin browser cannot send the custom header
@@ -370,7 +378,9 @@ int main(int argc, char** argv) {
                             return;
                         }
                         accepted = rotation->request_interval(interval);
-                    } else {
+                     } else if (action == "cancel") {
+                         accepted = rotation->request_cancel();
+                     } else {
                         accepted = rotation->request_navigation(action == "next"
                             ? inkhibit::album::RotationDirection::next
                             : inkhibit::album::RotationDirection::previous);

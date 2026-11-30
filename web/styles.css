@@ -231,6 +231,10 @@ canvas {
   gap: 8px;
 }
 
+#frame-cancel {
+  grid-column: 1 / -1;
+}
+
 .frame-navigation .button,
 #frame-settings input,
 #frame-settings select,

@@ -185,6 +185,14 @@ RotationStepResult run_rotation_step(
 
     const auto result = callbacks.display(target->id, stop_requested);
 
+    if (result == RotationDisplayResult::postponed) {
+        auto& rotation = *state.rotation;
+        rotation.next_change = rotation_deadline(callbacks.now(), rotation.settings.interval);
+        state.save_pending = true;
+        flush_pending(state, callbacks);
+        return RotationStepResult::waiting;
+    }
+
     if (result == RotationDisplayResult::cancelled) {
         if (!stop_requested.load()) {
             throw std::runtime_error(

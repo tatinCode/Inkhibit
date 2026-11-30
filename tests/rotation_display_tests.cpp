@@ -215,6 +215,29 @@ void deleted_during_cooldown()
     REQUIRE(fake.shown.empty());
 }
 
+void cancel_pending_change()
+{
+    TemporaryDirectory directory;
+    write_bytes(directory.path / "1.png", album_fixture::png());
+    std::atomic<bool> stop{false};
+    auto& fake = fake_display::controls();
+    fake.steps = {{Outcome::cooldown, 180'000}};
+    int attempts = 0;
+    int waits = 0;
+    album::RotationDisplayControl control;
+    control.begin_attempt = [&] { ++attempts; return true; };
+    control.wait_for_cooldown = [&](auto delay) {
+        REQUIRE(delay == 100ms);
+        ++waits;
+        return false;
+    };
+    REQUIRE(album::display_rotation_image(directory.path, 1, stop, control)
+        == Result::cancelled);
+    REQUIRE(!stop);
+    REQUIRE(attempts == 1 && waits == 1);
+    REQUIRE(fake.shown.empty());
+}
+
 void cooldown_cancel()
 {
     TemporaryDirectory directory;
@@ -311,6 +334,7 @@ int main(int argc, char** argv)
             {"invalid_image", invalid_image},
             {"cooldown_retry", cooldown_retry},
             {"deleted_during_cooldown", deleted_during_cooldown},
+            {"cancel_pending_change", cancel_pending_change},
             {"cooldown_cancel", cooldown_cancel},
             {"stop_before_refresh", stop_before_refresh},
             {"stop_during_refresh", stop_during_refresh},

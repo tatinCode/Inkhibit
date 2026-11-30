@@ -16,7 +16,8 @@ namespace inkhibit::album {
 
     enum class RotationDisplayResult {
         displayed,
-        cancelled
+        cancelled,
+        postponed // User cancelled the pending refresh, not shutting down.
     };
 
     // May throw on failure.
@@ -26,10 +27,22 @@ namespace inkhibit::album {
             ImageId id,
             const std::atomic<bool>& stop_requested)>;
 
+    struct RotationDisplayControl {
+        // Claim the next refresh attempt; false if cancelled or stopping.
+        std::function<bool()> begin_attempt;
+        // Report a hardware cooldown and wait a bounded chunk; false if interrupted.
+        std::function<bool(std::chrono::milliseconds)> wait_for_cooldown;
+    };
+
+    using ControlledRotationDisplay = std::function<RotationDisplayResult(
+            ImageId id, const std::atomic<bool>& stop_requested,
+            const RotationDisplayControl& control)>;
+
     // Receives recoverable errors. Must not throw.
     using RotationErrorHandler = std::function<void(const std::string&)>;
 
     enum class RotationDirection { next, previous };
+    enum class RotationPhase { idle, preparing, cooldown, refreshing };
 
     struct RotationCommand {
         std::optional<RotationDirection> direction;
@@ -42,6 +55,9 @@ namespace inkhibit::album {
         bool error = false;
         bool can_next = false;
         bool can_previous = false;
+        bool can_cancel = false;
+        bool interval_pending = false;
+        RotationPhase phase = RotationPhase::idle;
         std::optional<ImageId> displayed;
         std::optional<std::chrono::system_clock::time_point> next_change;
         std::chrono::seconds interval{};
@@ -52,7 +68,7 @@ namespace inkhibit::album {
             RotationWorker(
                     AlbumStore& store,
                     const std::filesystem::path& album_root,
-                    RotationDisplay display,
+                    ControlledRotationDisplay display,
                     RotationErrorHandler report_error);
 
             RotationWorker(const RotationWorker&) = delete;
@@ -70,14 +86,15 @@ namespace inkhibit::album {
             void notify_album_changed();
 
             RotationStatus status() const;
-            // At most one command is accepted at a time. The worker applies it.
+            // One navigation at a time; the latest interval save is queued separately.
             bool request_navigation(RotationDirection direction);
             bool request_interval(std::chrono::seconds interval);
+            bool request_cancel();
 
         private:
             AlbumStore& store_;
             std::filesystem::path album_root_;
-            RotationDisplay display_;
+            ControlledRotationDisplay display_;
             RotationErrorHandler report_error_;
 
             std::atomic<bool> stop_requested_{false};
@@ -85,7 +102,9 @@ namespace inkhibit::album {
             std::condition_variable changed_;
             bool album_changed_ = false;
             RotationStatus status_;
-            std::optional<RotationCommand> command_;
+            std::optional<RotationDirection> navigation_;
+            std::optional<std::chrono::seconds> pending_interval_;
+            bool cancel_requested_ = false;
     };
 
 } // namespace inkhibit::album

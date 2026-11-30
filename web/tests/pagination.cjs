@@ -19,6 +19,8 @@ async function main() {
   let failDelete = false;
   let lastUpload;
   let frame = null;
+  let holdNext = false;
+  let queuedInterval = null;
   const frameCommands = [];
   const server = http.createServer((request, response) => {
     const json = (status, data) =>
@@ -33,18 +35,35 @@ async function main() {
       request.on("data", (chunk) => { body += chunk; });
       request.on("end", () => {
         const action = request.url.split("/").at(-1);
+        if (action === "cancel" && !frame.canCancel) return response.writeHead(409).end();
         frameCommands.push([action, body]);
         if (action === "interval") {
-          frame.intervalSeconds = Number(body);
-          frame.manualOnly = false;
+          if (frame.busy) {
+            queuedInterval = Number(body);
+            frame.intervalPending = true;
+          } else {
+            frame.intervalSeconds = Number(body);
+            frame.manualOnly = false;
+          }
         }
         if (action === "next") {
-          frame.displayed = "2";
-          frame.canPrevious = true;
+          if (holdNext) {
+            Object.assign(frame, { busy: true, phase: "cooldown", canCancel: true });
+          } else {
+            frame.displayed = "2";
+            frame.canPrevious = true;
+          }
         }
         if (action === "previous") {
           frame.displayed = "1";
           frame.canPrevious = false;
+        }
+        if (action === "cancel") {
+          Object.assign(frame, { busy: false, phase: "idle", canCancel: false, intervalPending: false });
+          if (queuedInterval !== null) {
+            frame.intervalSeconds = queuedInterval;
+            queuedInterval = null;
+          }
         }
         response.writeHead(202).end();
       });
@@ -386,6 +405,28 @@ async function main() {
     await page.locator("#frame-save").click();
     await page.getByText("Interval: 2 hours.", { exact: true }).waitFor();
     assert.deepEqual(frameCommands, [["next", ""], ["previous", ""], ["interval", "7200"]]);
+
+    holdNext = true;
+    await page.locator("#frame-next").click();
+    await page.getByText(/Waiting for panel cooldown/).waitFor();
+    const cancel = page.getByRole("button", { name: "Cancel pending change" });
+    assert.equal(await cancel.isEnabled(), true);
+    assert.equal(await page.locator("#frame-next").isDisabled(), true);
+    await page.locator("#frame-unit").selectOption("60");
+    await page.locator("#frame-interval").fill("10");
+    await page.locator("#frame-save").click();
+    await page.getByText(/Interval queued; applies/).waitFor();
+    await page.getByText(/Interval change queued/).waitFor();
+    await cancel.click();
+    await page.getByText("On the frame: Artwork 1.", { exact: true }).waitFor();
+    await page.getByText("Interval: 10 minutes.", { exact: true }).waitFor();
+    await cancel.waitFor({ state: "hidden" });
+    assert.deepEqual(frameCommands.slice(3), [["next", ""], ["interval", "600"], ["cancel", ""]]);
+
+    Object.assign(frame, { busy: true, phase: "refreshing", canCancel: false });
+    await page.getByText(/Refreshing the panel/).waitFor();
+    assert.equal(await cancel.isVisible(), false);
+    assert.equal(await page.locator("#frame-save").isEnabled(), true);
     assert.deepEqual(errors, []);
     assert(methods.includes("POST") && methods.includes("DELETE"));
     console.log("PASS: album flows, frame controls, large IDs, pagination, slideshow, mobile layouts, and reload.");

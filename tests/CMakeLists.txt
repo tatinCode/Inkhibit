@@ -108,7 +108,8 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 set(rotation_display_cases
-    success stop_before invalid_image cooldown_retry deleted_during_cooldown cooldown_cancel
+    success stop_before invalid_image cooldown_retry deleted_during_cooldown
+    cancel_pending_change cooldown_cancel
     stop_before_refresh stop_during_refresh display_failure
 )
 foreach(case IN LISTS rotation_display_cases)
@@ -129,7 +130,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 set(rotation_worker_cases
-    constructor_validation stop_before_run first_display frame_commands resume_waiting resume_paused
+    constructor_validation stop_before_run first_display frame_commands cancel_cooldown resume_waiting resume_paused
     album_change_wakes stop_cancels_display error_backoff stop_during_backoff
     corrupt_state
 )

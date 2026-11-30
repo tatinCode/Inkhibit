@@ -355,16 +355,23 @@ is still in the album. A pending request can wait for the hardware cooldown;
 it does not interrupt or bypass a refresh. Gallery selection and the separate
 browser preview slideshow do not send frame commands.
 A queued photo deleted during cooldown is skipped rather than refreshed.
+Choose **Cancel pending change** while the frame is waiting for cooldown to
+leave the panel unchanged and restart the automatic countdown. Cancellation
+does not reset the hardware cooldown and is unavailable once a refresh starts.
 
 Save an interval in minutes, hours, days, or 30-day months. Changing a saved
 interval starts a new countdown from when the worker applies it. Existing
 saved intervals are preserved until changed. If a deadline would exceed the
 clock's range, automatic rotation pauses, but **Next** and **Previous** still
 work when available. Saving a normal interval restores automatic rotation.
+If the frame is busy, the latest interval save is queued and applied after
+the current update ends, including when the update is cancelled.
 Shuffle and ordering controls are not available yet.
 
 The hardware build exposes `GET /api/frame` and
-`POST /api/frame/{next,previous,interval}` when album mode is enabled.
+`POST /api/frame/{next,previous,interval,cancel}` when album mode is enabled.
+Status includes `phase` (`idle`, `preparing`, `cooldown`, or `refreshing`),
+`canCancel`, and `intervalPending`.
 Commands require `X-Inkhibit-Frame: 1`; the interval body is a decimal count
 of seconds. When automatic rotation is paused, frame status reports
 `manualOnly: true` and `nextChange: null`. `202 Accepted` means the worker received the request, not that

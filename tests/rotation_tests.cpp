@@ -605,10 +605,11 @@ void due_first_display()
         state.order = {7, 8};
         require_due(state, Clock::time_point{}, true);
 
-        // A prepared queue is not evidence that anything reached the panel.
+        // Cancelling the first refresh can create a deadline before any display.
         state.remaining = {8, 7};
         state.next_change = Clock::time_point{100h};
-        require_due(state, Clock::time_point{}, true);
+        require_due(state, Clock::time_point{}, false);
+        require_due(state, Clock::time_point{100h}, true);
     }
 }
 
