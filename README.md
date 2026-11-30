@@ -282,6 +282,17 @@ Then queue **Next** during a hardware cooldown and stop the service. The
 panel should stay unchanged. Use `journalctl -u inkhibit` to check for device
 permission or shutdown errors.
 
+To uninstall the service and its installed releases, run:
+
+```bash
+sudo bash scripts/uninstall-pi.sh
+```
+
+This stops the service, disables it at boot, and removes `/opt/inkhibit`.
+It keeps `/var/lib/inkhibit`, the `inkhibit` service account, and the source
+checkout, so a later reinstall can reuse your album, settings, and cooldown
+state.
+
 ### Persistent album API
 
 Album mode is optional. **On a Pi hardware build, it also drives the panel:**
