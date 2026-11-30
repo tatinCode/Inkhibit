@@ -80,7 +80,7 @@ an image, refreshes the panel once, and puts it to sleep. Phase 1 is complete.
 | 2. Persistent album storage and add/list/remove API (`web-album`) | Implemented; storage and HTTP tests pass on PC and Pi. |
 | 3. Timed album rotation (`timed-rotation`) | Implemented; tests pass on PC and Pi. Upload-to-panel and single-image restart verified on the panel; a two-image timed advance is deferred until browser integration. |
 | 4. Browser gallery connected to the album API | Implemented: list, preview, upload, delete, error reporting, and LAN-hostname support. Two-image timed advance on the Pi still needs validation. |
-| 5. Rotation controls, status, authentication, systemd service | Frame status, interval, and next/previous implemented; physical validation, shuffle, reordering, authentication, and systemd are outstanding. |
+| 5. Rotation controls, status, authentication, systemd service | Frame controls and a Pi systemd installer implemented. Service validation on the Pi, shuffle, reordering, and authentication are outstanding. |
 
 The main workflow is an album stored on the Pi that rotates without a browser
 remaining open, not a one-off `POST /api/display` action. An optional "Show now"
@@ -159,11 +159,9 @@ Rotation decisions:
   the Pi never refresh the panel.
 - The server starts the worker after binding and stops and joins it before
   exiting, including when the server fails.
-- `--album-root` still has no default. The planned systemd service will pass
-  `/var/lib/inkhibit/album` and own permissions through
-  `StateDirectory=inkhibit`. Until then, manual runs need the state directory
-  and any root-owned `display.lock`/`display.state` files chowned to the
-  server account.
+- `--album-root` still has no default. The systemd service passes
+  `/var/lib/inkhibit/album`, uses `StateDirectory=inkhibit`, and runs the
+  installed binary and web bundle from `/opt/inkhibit/current`.
 
 ### Validation checkpoint
 
@@ -256,10 +254,11 @@ Rotation decisions:
 
 Verify a two-image timed advance on the Pi after uploading from the browser.
 
-Verify browser frame status, next/previous, and saved interval changes on the
-Pi. The remaining work includes reordering, shuffle and reshuffle controls,
-authentication, and the systemd service. No unauthenticated public deployment
-is intended.
+Verify systemd startup after reboot and graceful stop during a pending refresh
+on the Pi. The remaining work includes reordering, shuffle and reshuffle
+controls, and authentication. User-initiated web updates are a later step,
+after signed Pi releases and administrator authentication. No unauthenticated
+public deployment is intended.
 
 ## Phase 1 milestones
 
