@@ -242,15 +242,56 @@ connections from the Pi itself only. Files are served only from inside the web
 root: `..` paths and symlinks that point outside it are refused. A second
 server cannot start on a port that is already in use.
 
-The server stops when the SSH session that started it ends. Until a systemd
-service is added, run it inside `tmux` on the Pi to keep it running after you
-disconnect:
+For a permanent Pi setup, use the [systemd service](#run-on-boot-with-systemd)
+instead of leaving an SSH session open.
 
-```sh
-tmux new -s inkhibit
-./build/inkhibit-server
-# Detach with Ctrl+B, then D. Reattach later with: tmux attach -t inkhibit
+### Run on boot with systemd
+
+On Raspberry Pi OS, [enable SPI](#build-and-test-on-the-raspberry-pi) and check that
+`/dev/gpiochip0` and `/dev/spidev0.0` are available to the `gpio` and `spi` groups
+respectively. Stop any manually started Inkhibit server or display CLI before
+switching to the service. From the repository root:
+
+```bash
+bash scripts/build-test-pi.sh
+sudo bash scripts/install-pi.sh
+sudo systemctl enable --now inkhibit
+sudo journalctl -u inkhibit -n 40 --no-pager
 ```
+
+The service runs as the non-root `inkhibit` account and serves the gallery
+on port 8080. **Enable it only on a trusted LAN; there is no authentication.**
+Open `http://<pi-hostname>.local:8080/` or an address listed in the journal.
+If the Pi's address changes after startup, restart the service so it picks up
+the new address for the album API.
+
+The installer copies the binary and browser files into a release directory
+under `/opt/inkhibit/releases` and points `/opt/inkhibit/current` at it. The
+service doesn't use the checkout. `StateDirectory=inkhibit` gives the service
+account ownership of `/var/lib/inkhibit`, including existing album and display
+state when migrating from a manual setup. Don't delete or replace this
+directory: it holds the album, rotation settings, and the panel cooldown.
+
+To install a new local build, build it first, then run
+`sudo systemctl stop inkhibit`, rerun the installer, and run
+`sudo systemctl start inkhibit`. Updates are manual. A stop cancels a pending
+cooldown wait and gives an active refresh up to five minutes to finish.
+
+On the Pi, verify that rebooting brings back the gallery and saved interval.
+Then queue **Next** during a hardware cooldown and stop the service. The
+panel should stay unchanged. Use `journalctl -u inkhibit` to check for device
+permission or shutdown errors.
+
+To uninstall the service and its installed releases, run:
+
+```bash
+sudo bash scripts/uninstall-pi.sh
+```
+
+This stops the service, disables it at boot, and removes `/opt/inkhibit`.
+It keeps `/var/lib/inkhibit`, the `inkhibit` service account, and the source
+checkout, so a later reinstall can reuse your album, settings, and cooldown
+state.
 
 ### Persistent album API
 
@@ -412,8 +453,8 @@ Then run the server without `sudo`:
 ```
 
 Open a printed address on your trusted LAN, prepare an image in the browser,
-and click **Add to gallery**. A planned systemd service will set up these
-permissions itself.
+and click **Add to gallery**. The systemd service manages its own state
+directory permissions; don't change them to run a separate manual server.
 Avoid running `inkhibit-display` while the server is rotating. They share the
 same lock, so they never refresh at the same time. However, whichever starts
 second is refused: `inkhibit-display` exits with an error, and the worker logs

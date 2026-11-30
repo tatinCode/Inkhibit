@@ -1,0 +1,26 @@
+[Unit]
+Description=Inkhibit e-paper art frame
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+User=inkhibit
+Group=inkhibit
+SupplementaryGroups=gpio spi
+StateDirectory=inkhibit
+StateDirectoryMode=0750
+WorkingDirectory=/opt/inkhibit/current
+ExecStart=/opt/inkhibit/current/inkhibit-server --web-root /opt/inkhibit/current/web --album-root /var/lib/inkhibit/album
+Restart=on-failure
+RestartSec=5s
+SuccessExitStatus=143
+TimeoutStopSec=5min
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target
