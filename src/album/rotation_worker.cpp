@@ -83,6 +83,40 @@ namespace inkhibit::album {
         return true;
     }
 
+    bool RotationWorker::settings_pending() const {
+        return pending_interval_.has_value() || pending_shuffle_.has_value()
+            || reshuffle_requested_;
+    }
+
+    bool RotationWorker::request_shuffle(bool shuffle) {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        if (stop_requested_.load() || !status_.ready) {
+            return false;
+        }
+        // Keep only the latest choice. The status may lag a command the worker
+        // has already taken, so always queue it; matching the saved mode is a no-op.
+        pending_shuffle_ = shuffle;
+        if (!shuffle) reshuffle_requested_ = false;
+        status_.shuffle_pending = true;
+        status_.can_reshuffle = false;
+        status_.busy = true;
+        changed_.notify_one();
+        return true;
+    }
+
+    bool RotationWorker::request_reshuffle() {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        if (stop_requested_.load() || !status_.can_reshuffle) {
+            return false;
+        }
+        reshuffle_requested_ = true;
+        status_.shuffle_pending = true;
+        status_.can_reshuffle = false;
+        status_.busy = true;
+        changed_.notify_one();
+        return true;
+    }
+
     bool RotationWorker::request_cancel() {
         const std::lock_guard<std::mutex> lock(mutex_);
         if (stop_requested_.load() || !status_.can_cancel) {
@@ -145,6 +179,9 @@ namespace inkhibit::album {
                 snapshot.can_next = !rotation.order.empty()
                     && (rotation.order.size() > 1 || rotation.order.front() != snapshot.displayed);
                 snapshot.can_previous = previous_rotation_target(rotation).has_value();
+                snapshot.shuffle = rotation.settings.shuffle;
+                snapshot.can_reshuffle = snapshot.ready && rotation.settings.shuffle
+                    && rotation.remaining.size() >= 2;
                 if (snapshot.can_next) snapshot.next_change = rotation.next_change;
             }
             return snapshot;
@@ -157,6 +194,8 @@ namespace inkhibit::album {
                 snapshot.busy = true;
                 snapshot.phase = RotationPhase::preparing;
                 snapshot.interval_pending = pending_interval_.has_value();
+                snapshot.shuffle_pending = pending_shuffle_.has_value() || reshuffle_requested_;
+                snapshot.can_reshuffle = snapshot.can_reshuffle && !snapshot.shuffle_pending;
                 status_ = snapshot;
             }
             const auto result = display_(id, stop, control);
@@ -173,8 +212,10 @@ namespace inkhibit::album {
             auto snapshot = make_snapshot(error);
             const std::lock_guard<std::mutex> lock(mutex_);
             snapshot.interval_pending = pending_interval_.has_value();
-            snapshot.busy = navigation_.has_value() || snapshot.interval_pending;
-            if (snapshot.busy) snapshot.phase = RotationPhase::preparing;
+            snapshot.shuffle_pending = pending_shuffle_.has_value() || reshuffle_requested_;
+            snapshot.can_reshuffle = snapshot.can_reshuffle && !snapshot.shuffle_pending;
+            snapshot.busy = navigation_.has_value() || settings_pending();
+            if (navigation_ || snapshot.interval_pending) snapshot.phase = RotationPhase::preparing;
             cancel_requested_ = false;
             status_ = snapshot;
         };
@@ -197,6 +238,8 @@ namespace inkhibit::album {
                 command.direction = std::exchange(navigation_, std::nullopt);
                 if (!command.direction) {
                     command.interval = std::exchange(pending_interval_, std::nullopt);
+                    command.shuffle = std::exchange(pending_shuffle_, std::nullopt);
+                    command.reshuffle = std::exchange(reshuffle_requested_, false);
                 }
             }
 
@@ -219,7 +262,7 @@ namespace inkhibit::album {
 
                 const auto wake_requested = [this] {
                     return stop_requested_.load() || album_changed_
-                        || navigation_.has_value() || pending_interval_.has_value();
+                        || navigation_.has_value() || settings_pending();
                 };
 
                  if (result == RotationStepResult::waiting

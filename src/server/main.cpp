@@ -356,6 +356,9 @@ int main(int argc, char** argv) {
                          + ",\"canPrevious\":" + boolean(status.can_previous)
                          + ",\"canCancel\":" + boolean(status.can_cancel)
                          + ",\"intervalPending\":" + boolean(status.interval_pending)
+                         + ",\"shuffle\":" + boolean(status.shuffle)
+                         + ",\"shufflePending\":" + boolean(status.shuffle_pending)
+                         + ",\"canReshuffle\":" + boolean(status.can_reshuffle)
                          + ",\"phase\":\"" + phase + "\""
                          + ",\"panel\":\"" + panel + "\""
                          + ",\"cooldownRemainingMs\":" + cooldown_ms
@@ -366,7 +369,7 @@ int main(int argc, char** argv) {
                         + "}\n", "application/json");
                     });
 
-            server.Post(R"(/api/frame/(next|previous|interval|cancel))",
+            server.Post(R"(/api/frame/(next|previous|interval|shuffle|reshuffle|cancel))",
                     [&rotation, valid_album_host](const httplib::Request& request,
                         httplib::Response& response) {
                     // A cross-origin browser cannot send the custom header
@@ -399,6 +402,15 @@ int main(int argc, char** argv) {
                             return;
                         }
                         accepted = rotation->request_interval(interval);
+                     } else if (action == "shuffle") {
+                         if (request.body != "on" && request.body != "off") {
+                             response.status = 400;
+                             response.set_content("Send on or off.\n", "text/plain");
+                             return;
+                         }
+                         accepted = rotation->request_shuffle(request.body == "on");
+                     } else if (action == "reshuffle") {
+                         accepted = rotation->request_reshuffle();
                      } else if (action == "cancel") {
                          accepted = rotation->request_cancel();
                      } else {

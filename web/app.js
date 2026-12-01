@@ -64,6 +64,9 @@ const frameInterval = document.querySelector("#frame-interval");
 const frameUnit = document.querySelector("#frame-unit");
 const frameSave = document.querySelector("#frame-save");
 const frameFeedback = document.querySelector("#frame-feedback");
+const frameShuffle = document.querySelector("#frame-shuffle");
+const frameReshuffle = document.querySelector("#frame-reshuffle");
+const frameShuffleFeedback = document.querySelector("#frame-shuffle-feedback");
 const slideshowButton = document.querySelector("#slideshow-toggle");
 const slideshowInterval = document.querySelector("#slideshow-interval");
 const slideshowStatus = document.querySelector("#slideshow-status");
@@ -122,6 +125,8 @@ let frameRequestVersion = 0;
 let frameAwaitingQueue = false;
 let frameCancellation = null;
 let frameChangeFeedback = "";
+let shuffleFeedback = "";
+let shuffleFeedbackError = false;
 let frameIntervalInitialized = false;
 
 // The server owns the album. This is a browser snapshot of its IDs.
@@ -281,6 +286,14 @@ function renderFrame() {
   frameNext.disabled = !canNavigate || !status.canNext;
   frameInterval.disabled = frameUnit.disabled = !ready;
   frameSave.disabled = !ready || frameSending;
+  const canSetShuffle = ready && typeof status.shuffle === "boolean"
+    && !status.shufflePending && !frameSending;
+  frameShuffle.setAttribute("aria-pressed", String(status?.shuffle === true));
+  frameShuffle.disabled = !canSetShuffle;
+  frameReshuffle.disabled = !canSetShuffle || !status.shuffle || !status.canReshuffle;
+  const shuffleMessage = status?.shufflePending ? "Shuffle change queued." : shuffleFeedback;
+  if (frameShuffleFeedback.textContent !== shuffleMessage) frameShuffleFeedback.textContent = shuffleMessage;
+  frameShuffleFeedback.classList.toggle("error", !status?.shufflePending && shuffleFeedbackError);
   const displayed = status?.displayed ? `On the frame: Artwork ${status.displayed}.` : "No album artwork shown yet.";
   const message = !status ? frameUnavailable
     : status.error ? `${displayed} The frame reported an error. Check the server log.`
@@ -359,18 +372,24 @@ function setFrameFeedback(message, error = false) {
 async function sendFrameCommand(command, body = "") {
   if (!signedIn || frameSending || !frameStatus) return;
   const isInterval = command === "interval";
+  const isShuffle = command === "shuffle" || command === "reshuffle";
+  const isSetting = isInterval || isShuffle;
+  if (isShuffle && (frameStatus.shufflePending
+    || (command === "reshuffle" && !frameStatus.canReshuffle))) return;
   if (command === "cancel" ? !frameStatus.canCancel || frameCancellation
-    : !frameStatus.ready || (!isInterval && (frameStatus.busy || frameCancellation))) return;
+    : !frameStatus.ready || (!isSetting && (frameStatus.busy || frameCancellation))) return;
   const session = sessionVersion;
   const displayed = frameStatus.displayed;
   ++frameRequestVersion;
   frameSending = command;
-  if (isInterval) setFrameFeedback("Sending request…");
-  else frameChangeFeedback = "";
   const feedback = (message, error = false) => {
     if (isInterval) setFrameFeedback(message, error);
-    else frameChangeFeedback = message;
+    else if (isShuffle) {
+      shuffleFeedback = message;
+      shuffleFeedbackError = error;
+    } else frameChangeFeedback = message;
   };
+  feedback(isSetting ? "Sending request…" : "");
   renderFrame();
   try {
     const response = await albumRequest(`${FRAME_URL}/${command}`, {
@@ -388,6 +407,10 @@ async function sendFrameCommand(command, body = "") {
         setFrameFeedback(waitingForUpdate
           ? "Interval queued; applies after the pending update ends."
           : "Interval change accepted.");
+      } else if (isShuffle) {
+        frameStatus.shufflePending = true;
+        frameStatus.busy = true;
+        feedback(command === "shuffle" ? "Shuffle change accepted." : "Reshuffle request accepted.");
       } else {
         frameStatus.busy = true;
         frameStatus.phase = "preparing";
@@ -419,6 +442,10 @@ async function sendFrameCommand(command, body = "") {
 framePrevious.addEventListener("click", () => void sendFrameCommand("previous"));
 frameNext.addEventListener("click", () => void sendFrameCommand("next"));
 frameCancel.addEventListener("click", () => void sendFrameCommand("cancel"));
+frameShuffle.addEventListener("click", () => {
+  void sendFrameCommand("shuffle", frameStatus?.shuffle ? "off" : "on");
+});
+frameReshuffle.addEventListener("click", () => void sendFrameCommand("reshuffle"));
 frameSettings.addEventListener("submit", (event) => {
   event.preventDefault();
   const seconds = frameInterval.valueAsNumber * Number(frameUnit.value);
@@ -876,6 +903,8 @@ logoutButton.addEventListener("click", () => {
   frameSending = frameCancellation = null;
   frameAwaitingQueue = false;
   frameChangeFeedback = "";
+  shuffleFeedback = "";
+  shuffleFeedbackError = false;
   setFrameFeedback("");
   renderFrame();
   albumAction = null;

@@ -28,6 +28,42 @@ namespace inkhibit::album {
             }
         }
 
+        // Album order resuming after the last consumed image, limited to
+        // pending images. Never brings back images consumed this cycle.
+        std::vector<ImageId> album_order_queue(const RotationState& state,
+                const std::unordered_set<ImageId>& pending)
+        {
+            auto queue = state.order;
+
+            // Use the end of history, not history_position: going Previous
+            // must not change where the unconsumed queue resumes.
+            auto last = queue.end();
+            if (!state.history.empty()) {
+                last = std::find(queue.begin(), queue.end(), state.history.back());
+            }
+
+            if (last != queue.end()) {
+                auto next = last;
+                ++next;
+                std::rotate(queue.begin(), next, queue.end());
+            } else if (!state.settings.shuffle && !state.remaining.empty()) {
+                // The last displayed/consumed image may have been deleted.
+                const auto first = std::find(
+                        queue.begin(), queue.end(), state.remaining.front());
+
+                std::rotate(queue.begin(), first, queue.end());
+            }
+
+            queue.erase(
+                    std::remove_if(
+                        queue.begin(), queue.end(),
+                        [&pending](ImageId id) {
+                        return pending.count(id) == 0;
+                        }),
+                    queue.end());
+            return queue;
+        }
+
     }   //end of namespace
 
 
@@ -114,7 +150,7 @@ namespace inkhibit::album {
     void reshuffle_rotation(RotationState& state, std::mt19937& random) {
         validate_rotation_state(state);
 
-        if (!state.settings.shuffle) {
+        if (!state.settings.shuffle || state.remaining.size() < 2) {
             return;
         }
 
@@ -122,6 +158,27 @@ namespace inkhibit::album {
         shuffle_queue(queue, current_image(state), random);
         state.remaining = std::move(queue);
     }   //end of reshuffle roatation
+
+    void set_rotation_shuffle(RotationState& state, bool shuffle,
+            std::mt19937& random) {
+        validate_rotation_state(state);
+
+        if (state.settings.shuffle == shuffle) {
+            return;
+        }
+
+        auto updated = state;
+        if (shuffle) {
+            shuffle_queue(updated.remaining, current_image(updated), random);
+        } else {
+            const std::unordered_set<ImageId> pending(
+                    updated.remaining.begin(), updated.remaining.end());
+            updated.remaining = album_order_queue(updated, pending);
+        }
+        updated.settings.shuffle = shuffle;
+        validate_rotation_state(updated);
+        state = std::move(updated);
+    }
 
     std::optional<RotationTarget> next_rotation_target(
             const RotationState& state) {
@@ -326,38 +383,7 @@ namespace inkhibit::album {
                     updated.remaining.begin(), updated.remaining.end());
 
             pending.insert(added.begin(), added.end());
-
-            auto queue = updated.order;
-
-            // Use the end of history, not history_position: going Previous
-            // must not change where the unconsumed queue resumes.
-            auto last = queue.end();
-            if (!updated.history.empty()) {
-                last = std::find(
-                        queue.begin(), queue.end(), updated.history.back());
-            }
-
-            if (last != queue.end()) {
-                auto next = last;
-                ++next;
-                std::rotate(queue.begin(), next, queue.end());
-            } else if (!updated.remaining.empty()) {
-                // The last displayed/consumed image may have been deleted.
-                const auto first = std::find(
-                        queue.begin(), queue.end(), updated.remaining.front());
-
-                std::rotate(queue.begin(), first, queue.end());
-            }
-
-            queue.erase(
-                    std::remove_if(
-                        queue.begin(), queue.end(),
-                        [&pending](ImageId id) {
-                        return pending.count(id) == 0;
-                        }),
-                    queue.end());
-
-            updated.remaining = std::move(queue);
+            updated.remaining = album_order_queue(updated, pending);
         }
 
         validate_rotation_state(updated);
@@ -392,4 +418,3 @@ namespace inkhibit::album {
     }   // end of rotation_change_due
 
 } // end of namespace inkhibit::album
-

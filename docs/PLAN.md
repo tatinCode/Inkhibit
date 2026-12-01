@@ -80,7 +80,7 @@ an image, refreshes the panel once, and puts it to sleep. Phase 1 is complete.
 | 2. Persistent album storage and add/list/remove API (`web-album`) | Implemented; storage and HTTP tests pass on PC and Pi. |
 | 3. Timed album rotation (`timed-rotation`) | Implemented; tests pass on PC and Pi. Upload-to-panel and single-image restart verified on the panel; a two-image timed advance is deferred until browser integration. |
 | 4. Browser gallery connected to the album API | Implemented: list, preview, upload, delete, error reporting, and LAN-hostname support. Two-image timed advance on the Pi still needs validation. |
-| 5. Rotation controls, status, authentication, systemd service | Frame controls and a Pi systemd installer implemented. Service validation on the Pi, shuffle, reordering, and authentication are outstanding. |
+| 5. Rotation controls, status, authentication, systemd service | Frame controls, shuffle, and a Pi systemd installer implemented. Manual reordering and authentication are outstanding. |
 
 The main workflow is an album stored on the Pi that rotates without a browser
 remaining open, not a one-off `POST /api/display` action. An optional "Show now"
@@ -128,10 +128,12 @@ Rotation decisions:
 - Intervals are elapsed durations, not times of day. New albums default to
   three minutes, also the minimum. Existing saved intervals are preserved.
   The deadline is measured from refresh completion, or from the time a new
-  interval is applied. The browser can set the interval; shuffle control
-  is still planned.
+  interval is applied. The browser can set the interval or change shuffle mode.
+- Shuffle and reshuffle update only the upcoming queue and leave the deadline
+  and display history intact. They wait for any pending update to finish.
+  Both the shuffle mode and the remaining order are persisted.
 - `album/rotation` holds the pure state: an ordered or shuffled queue, history
-  for later next/previous controls, and reconciliation with the album list.
+  for next/previous controls, and reconciliation with the album list.
   New uploads join the queue; deleted IDs are dropped.
 - `album/rotation_store` saves the state as a versioned text file,
   `.rotation-state`, in the album root, replaced atomically. Malformed or
@@ -254,9 +256,9 @@ Rotation decisions:
 
 Verify a two-image timed advance on the Pi after uploading from the browser.
 
-Verify systemd startup after reboot and graceful stop during a pending refresh
-on the Pi. The remaining work includes reordering, shuffle and reshuffle
-controls, and authentication. User-initiated web updates are a later step,
+Verify shuffle controls on the Pi without forcing extra panel refreshes.
+The remaining work includes manual reordering and authentication.
+User-initiated web updates are a later step,
 after signed Pi releases and administrator authentication. No unauthenticated
 public deployment is intended.
 

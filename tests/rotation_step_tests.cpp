@@ -450,6 +450,60 @@ void manual_commands()
     REQUIRE(h.step({album::RotationDirection::previous, std::nullopt}) == Result::waiting);
 }
 
+void shuffle_commands()
+{
+    using Ids = std::vector<album::ImageId>;
+    Harness h;
+    h.images = {1, 2, 3, 4, 5};
+    h.stored = make_state({1, 2, 3, 4, 5}, {3, 4, 5}, {1, 2}, 1, start + 1h);
+    REQUIRE(h.step() == Result::waiting);
+
+    album::RotationCommand on;
+    on.shuffle = true;
+    REQUIRE(h.step(on) == Result::waiting);
+    h.require_events({"list", "now", "save"});
+    REQUIRE(h.stored->settings.shuffle);
+    auto sorted = h.stored->remaining;
+    std::sort(sorted.begin(), sorted.end());
+    REQUIRE(sorted == (Ids{3, 4, 5}));
+    REQUIRE(h.stored->history == (Ids{1, 2}));
+    REQUIRE(h.stored->next_change == start + 1h);
+
+    // Repeating the saved mode is a no-op.
+    REQUIRE(h.step(on) == Result::waiting);
+    h.require_events({"list", "now"});
+
+    album::RotationCommand reshuffle;
+    reshuffle.reshuffle = true;
+    const auto saves = h.saves.size();
+    for (int i = 0; i < 20; ++i) {
+        REQUIRE(h.step(reshuffle) == Result::waiting);
+    }
+    REQUIRE(h.saves.size() > saves); // Some reshuffle changed the order.
+    sorted = h.stored->remaining;
+    std::sort(sorted.begin(), sorted.end());
+    REQUIRE(sorted == (Ids{3, 4, 5}));
+    REQUIRE(h.stored->next_change == start + 1h);
+
+    album::RotationCommand off;
+    off.shuffle = false;
+    REQUIRE(h.step(off) == Result::waiting);
+    require_same(*h.stored, make_state({1, 2, 3, 4, 5}, {3, 4, 5}, {1, 2}, 1, start + 1h));
+
+    // Reshuffle is ignored while shuffle is off.
+    REQUIRE(h.step(reshuffle) == Result::waiting);
+    h.require_events({"list", "now"});
+
+    // A due change after enabling shuffle takes the new queue's front.
+    h.time = start + 1h;
+    on.reshuffle = true;
+    REQUIRE(h.step(on) == Result::displayed);
+    REQUIRE(h.displays.size() == 1);
+    REQUIRE(h.stored->history.back() == h.displays.front());
+    REQUIRE(h.stored->remaining.size() == 2);
+    REQUIRE(h.displays.front() >= 3);
+}
+
 void deadline_overflow()
 {
     Harness h;
@@ -828,6 +882,7 @@ int main(int argc, char** argv)
             {"deleted_current", deleted_current},
             {"replacement", replacement},
             {"manual_commands", manual_commands},
+            {"shuffle_commands", shuffle_commands},
             {"deadline_overflow", deadline_overflow},
             {"save_before_display", save_before_display},
             {"display_failure", display_failure},

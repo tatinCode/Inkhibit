@@ -244,6 +244,65 @@ void reshuffle()
     REQUIRE(state.remaining == (Ids{4}));
 }
 
+void shuffle_toggle()
+{
+    // Shown 2 → 5, then Previous back to 2. Pending: 8, 9, 1 in album order.
+    album::RotationState base;
+    base.order = {1, 2, 5, 8, 9};
+    base.remaining = {8, 9, 1};
+    base.history = {2, 5};
+    base.history_position = 0;
+    base.next_change = Clock::time_point{100h};
+
+    for (unsigned seed = 0; seed < 100; ++seed) {
+        std::mt19937 random{seed};
+        auto state = base;
+        album::set_rotation_shuffle(state, true, random);
+        REQUIRE(state.settings.shuffle);
+        auto sorted = state.remaining;
+        std::sort(sorted.begin(), sorted.end());
+        REQUIRE(sorted == (Ids{1, 8, 9})); // Consumed images stay consumed.
+        REQUIRE(state.remaining.front() != 2);
+        REQUIRE(state.order == base.order);
+        REQUIRE(state.history == base.history);
+        REQUIRE(state.history_position == base.history_position);
+        REQUIRE(state.next_change == base.next_change);
+
+        // Off resumes album order after the last consumed image (5),
+        // not after the image Previous returned to.
+        album::set_rotation_shuffle(state, false, random);
+        require_same(state, base);
+    }
+
+    std::mt19937 random{5};
+    auto state = base;
+    const auto generator_before = random;
+    album::set_rotation_shuffle(state, false, random); // Already off.
+    require_same(state, base);
+    REQUIRE(random == generator_before);
+
+    // An exhausted cycle stays empty; the next cycle uses the new mode.
+    state = base;
+    state.remaining.clear();
+    album::set_rotation_shuffle(state, true, random);
+    REQUIRE(state.remaining.empty());
+    REQUIRE(state.settings.shuffle);
+
+    // The last consumed image was deleted: start from the album order,
+    // not from the arbitrary front of the shuffled queue.
+    state = base;
+    state.settings.shuffle = true;
+    state.order = {1, 2, 8, 9};
+    state.remaining = {9, 1, 8};
+    state.history = {2, 5};
+    album::set_rotation_shuffle(state, false, random);
+    REQUIRE(state.remaining == (Ids{1, 8, 9}));
+
+    state = base;
+    state.remaining = {8, 8};
+    expect_invalid([&] { album::set_rotation_shuffle(state, true, random); });
+}
+
 void selection()
 {
     auto state = example();
@@ -758,6 +817,7 @@ int main(int argc, char** argv)
             {"preserved_queue", preserved_queue},
             {"shuffle_cycles", shuffle_cycles},
             {"reshuffle", reshuffle},
+            {"shuffle_toggle", shuffle_toggle},
             {"selection", selection},
             {"deleted_history", deleted_history},
             {"success_queue", success_queue},

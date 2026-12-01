@@ -65,6 +65,12 @@ namespace inkhibit::album {
     // Does not start a new cycle or change history or the deadline.
     void reshuffle_rotation(RotationState& state, std::mt19937& random);
 
+    // Changes shuffle mode. Turning it on shuffles the remaining queue;
+    // turning it off restores album order for the remaining images only.
+    // Never re-adds consumed images or changes history or the deadline.
+    void set_rotation_shuffle(RotationState& state, bool shuffle,
+            std::mt19937& random);
+
     // These functions do not modify state.
     // Prepare a cycle before selecting Next if the queue needs replenishing.
     std::optional<RotationTarget> next_rotation_target(

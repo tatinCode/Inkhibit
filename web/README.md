@@ -62,7 +62,12 @@ approximate, not calibrated representations of the physical panel.
 - Image decoding is delegated to the browser. The pixel limit is checked after
   decoding and is not a strict limit on decoder memory use.
 
-Authentication, shuffle, and reordering are planned.
+The **Frame** view controls physical playback. **Shuffle** saves the playback
+mode on the Pi; **Reshuffle upcoming** only mixes the photos still in the
+current queue. Neither changes the photo shown, the interval, or cooldown.
+The browser preview slideshow is unaffected.
+
+Authentication and manual reordering are planned.
 
 ## Optional browser regression tests
 

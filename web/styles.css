@@ -266,8 +266,21 @@ canvas {
 #frame-cancel,
 #frame-settings input,
 #frame-settings select,
-#frame-settings .button {
+#frame-settings .button,
+.frame-shuffle .button {
   min-height: 44px;
+}
+
+.frame-shuffle {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+#frame-shuffle[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 700;
 }
 
 #frame-settings input {
