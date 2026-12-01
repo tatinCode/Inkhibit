@@ -80,7 +80,7 @@ an image, refreshes the panel once, and puts it to sleep. Phase 1 is complete.
 | 2. Persistent album storage and add/list/remove API (`web-album`) | Implemented; storage and HTTP tests pass on PC and Pi. |
 | 3. Timed album rotation (`timed-rotation`) | Implemented; tests pass on PC and Pi. Upload-to-panel and single-image restart verified on the panel; a two-image timed advance is deferred until browser integration. |
 | 4. Browser gallery connected to the album API | Implemented: list, preview, upload, delete, error reporting, and LAN-hostname support. Two-image timed advance on the Pi still needs validation. |
-| 5. Rotation controls, status, authentication, systemd service | Frame controls, shuffle, and a Pi systemd installer implemented. Manual reordering and authentication are outstanding. |
+| 5. Rotation controls, status, authentication, systemd service | Frame controls, shuffle, manual reordering, and a Pi systemd installer implemented. Authentication is outstanding. |
 
 The main workflow is an album stored on the Pi that rotates without a browser
 remaining open, not a one-off `POST /api/display` action. An optional "Show now"
@@ -132,6 +132,10 @@ Rotation decisions:
 - Shuffle and reshuffle update only the upcoming queue and leave the deadline
   and display history intact. They wait for any pending update to finish.
   Both the shuffle mode and the remaining order are persisted.
+- Saving a manual order must name every current image exactly once, or it is
+  refused. With shuffle off, the upcoming queue is filtered from the new
+  order so consumed images are not replayed. With shuffle on, only the saved
+  order changes. A save that races an upload or deletion is dropped.
 - `album/rotation` holds the pure state: an ordered or shuffled queue, history
   for next/previous controls, and reconciliation with the album list.
   New uploads join the queue; deleted IDs are dropped.
@@ -256,8 +260,9 @@ Rotation decisions:
 
 Verify a two-image timed advance on the Pi after uploading from the browser.
 
-Verify shuffle controls on the Pi without forcing extra panel refreshes.
-The remaining work includes manual reordering and authentication.
+Verify on the Pi that a saved order survives a restart and that the next
+scheduled change follows it, without forcing extra refreshes.
+The remaining work is authentication.
 User-initiated web updates are a later step,
 after signed Pi releases and administrator authentication. No unauthenticated
 public deployment is intended.

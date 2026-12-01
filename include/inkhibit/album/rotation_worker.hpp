@@ -11,6 +11,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace inkhibit::album {
 
@@ -48,7 +49,9 @@ namespace inkhibit::album {
         std::optional<RotationDirection> direction;
         std::optional<std::chrono::seconds> interval;
         std::optional<bool> shuffle = std::nullopt;
-        // Applied after shuffle; ignored when shuffle is off.
+        // Applied after shuffle; ignored if it no longer matches the album.
+        std::optional<std::vector<ImageId>> order = std::nullopt;
+        // Applied after order; ignored when shuffle is off.
         bool reshuffle = false;
     };
 
@@ -64,6 +67,8 @@ namespace inkhibit::album {
         // A shuffle change or reshuffle is queued until the pending update ends.
         bool shuffle_pending = false;
         bool can_reshuffle = false;
+        // A saved album order is queued until the pending update ends.
+        bool order_pending = false;
         RotationPhase phase = RotationPhase::idle;
         std::optional<ImageId> displayed;
         std::optional<std::chrono::system_clock::time_point> next_change;
@@ -100,6 +105,10 @@ namespace inkhibit::album {
             // changes the automatic deadline or hardware cooldown.
             bool request_shuffle(bool shuffle);
             bool request_reshuffle();
+            // Must be a permutation of the current album order().
+            bool request_order(std::vector<ImageId> order);
+            // The applied album order; empty until the state is loaded.
+            std::vector<ImageId> order() const;
             bool request_cancel();
 
         private:
@@ -117,6 +126,8 @@ namespace inkhibit::album {
             std::optional<std::chrono::seconds> pending_interval_;
             std::optional<bool> pending_shuffle_;
             bool reshuffle_requested_ = false;
+            std::optional<std::vector<ImageId>> pending_order_;
+            std::vector<ImageId> order_;
             bool cancel_requested_ = false;
 
             bool settings_pending() const;

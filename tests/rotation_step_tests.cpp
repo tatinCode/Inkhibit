@@ -504,6 +504,36 @@ void shuffle_commands()
     REQUIRE(h.displays.front() >= 3);
 }
 
+void order_commands()
+{
+    using Ids = std::vector<album::ImageId>;
+    Harness h;
+    h.images = {1, 2, 3, 4};
+    h.stored = make_state({1, 2, 3, 4}, {3, 4}, {1, 2}, 1, start + 1h);
+    REQUIRE(h.step() == Result::waiting);
+
+    album::RotationCommand command;
+    command.order = Ids{4, 3, 2, 1};
+    REQUIRE(h.step(command) == Result::waiting);
+    h.require_events({"list", "now", "save"});
+    require_same(*h.stored, make_state({4, 3, 2, 1}, {4, 3}, {1, 2}, 1, start + 1h));
+
+    // An upload arrived after the browser read the order: drop the request.
+    h.images = {1, 2, 3, 4, 5};
+    command.order = Ids{1, 2, 3, 4};
+    REQUIRE(h.step(command) == Result::waiting);
+    REQUIRE(h.stored->order == (Ids{4, 3, 2, 1, 5}));
+    REQUIRE(h.stored->remaining == (Ids{5, 4, 3}));
+    REQUIRE(h.displays.empty());
+
+    // A due change uses the newly saved order.
+    h.time = start + 1h;
+    command.order = Ids{5, 4, 3, 2, 1};
+    REQUIRE(h.step(command) == Result::displayed);
+    REQUIRE(h.displays == (Ids{5}));
+    REQUIRE(h.stored->remaining == (Ids{4, 3}));
+}
+
 void deadline_overflow()
 {
     Harness h;
@@ -883,6 +913,7 @@ int main(int argc, char** argv)
             {"replacement", replacement},
             {"manual_commands", manual_commands},
             {"shuffle_commands", shuffle_commands},
+            {"order_commands", order_commands},
             {"deadline_overflow", deadline_overflow},
             {"save_before_display", save_before_display},
             {"display_failure", display_failure},

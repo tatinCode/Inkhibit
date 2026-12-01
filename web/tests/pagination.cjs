@@ -26,12 +26,17 @@ async function main() {
   let queuedInterval = null;
   let queuedShuffle = null;
   let remaining = 3;
+  let frameOrder = null;
+  const currentOrder = () => frameOrder ?? [...album.keys()];
   const frameCommands = [];
   const server = http.createServer((request, response) => {
     const json = (status, data) =>
       response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(data));
     if (request.url === "/api/frame") {
       return frame ? json(200, frame) : response.writeHead(404).end();
+    }
+    if (frame && request.method === "GET" && request.url === "/api/frame/order") {
+      return json(200, { images: currentOrder(), pending: false });
     }
     if (frame && request.method === "POST" && request.url.startsWith("/api/frame/")) {
       if (request.headers["x-inkhibit-frame"] !== "1") return response.writeHead(403).end();
@@ -46,6 +51,13 @@ async function main() {
         }
         if (action === "cancel" && !frame.canCancel) return response.writeHead(409).end();
         if (action === "reshuffle" && !frame.canReshuffle) return response.writeHead(409).end();
+        if (action === "order") {
+          const ids = body.split(",");
+          const current = currentOrder();
+          if (ids.length !== current.length || new Set(ids).size !== ids.length
+              || !ids.every((id) => current.includes(id))) return response.writeHead(409).end();
+          frameOrder = ids;
+        }
         frameCommands.push([action, body]);
         if (action === "shuffle") {
           if (frame.busy) {
@@ -217,6 +229,7 @@ async function main() {
     }
 
     await seed(73);
+    assert.equal(await page.locator("#reorder-album").isVisible(), false); // No frame order.
     await page.locator("#page-next").click();
     await assertPage(2, 4, 73, 24);
     assert.equal(await page.locator(".artwork-pick span").first().innerText(), "Artwork 25");
@@ -524,9 +537,114 @@ async function main() {
     assert.equal(await schedule.textContent(), oldSchedule);
     assert.equal(await page.locator("#frame-preview").getAttribute("src"), "/api/album/1");
     assert.equal(await panel.textContent(), "Panel: Cooling down · 1:42 left");
+
+    // Reorder: drafts stay local until saved, and saving sends only the order.
+    album.clear();
+    for (let id = 1; id <= 5; id++) album.set(String(id), tinyPng);
+    await openView("Gallery", "gallery");
+    await refresh();
+    const reorder = page.getByRole("button", { name: "Reorder", exact: true });
+    const order = () => page.locator(".reorder-item").evaluateAll((items) => items.map((item) => item.dataset.artworkId));
+    const gridOrder = () => page.locator(".collection-item").evaluateAll((items) => items.map((item) => item.dataset.artworkId));
+    const handle = (id) => page.locator(`.reorder-item[data-artwork-id="${id}"] .reorder-handle`);
+    const commandsBeforeOrder = frameCommands.length;
+    await reorder.click();
+    await page.locator("#reorder-panel").waitFor();
+    assert.equal(await page.locator("#collection-grid").isVisible(), false);
+    assert.equal(await page.locator("#collection-pagination").isVisible(), false);
+    assert.equal(await page.locator("#refresh-album").isDisabled(), true);
+    assert.deepEqual(await order(), ["1", "2", "3", "4", "5"]);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    assert((await page.getByRole("button", { name: "Move up: Artwork 2" }).boundingBox()).height >= 44);
+    assert((await handle("2").boundingBox()).height >= 44);
+    assert.equal(await page.getByRole("button", { name: "Move up: Artwork 1" }).isDisabled(), true);
+
+    // Keyboard: Move up twice; focus stays on the moved photo.
+    await page.getByRole("button", { name: "Move up: Artwork 3" }).focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    assert.deepEqual(await order(), ["3", "1", "2", "4", "5"]);
+    assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Move down: Artwork 3");
+    assert.equal(await page.locator('.reorder-item[data-artwork-id="3"] .reorder-position').textContent(), "Position 1 of 5");
+    await page.getByText("Artwork 3 moved to position 1 of 5. Not saved yet.").waitFor();
+
+    // Cancel discards the draft.
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    assert.equal(await page.locator("#reorder-panel").isVisible(), false);
+    assert.deepEqual(await gridOrder(), ["1", "2", "3", "4", "5"]);
+    assert.equal(frameCommands.length, commandsBeforeOrder);
+
+    // Mouse: drag Artwork 5 above Artwork 2, with a drop marker while dragging.
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await reorder.click();
+    await page.locator("#reorder-panel").waitFor();
+    const from = await handle("5").boundingBox();
+    const over = await page.locator('.reorder-item[data-artwork-id="2"]').boundingBox();
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(from.x + from.width / 2, over.y + 4, { steps: 8 });
+    assert.equal(await page.locator(".reorder-marker").count(), 1);
+    assert.equal(await page.locator(".reorder-item.dragging").getAttribute("data-artwork-id"), "5");
+    await page.mouse.up();
+    assert.equal(await page.locator(".reorder-marker").count(), 0);
+    assert.deepEqual(await order(), ["1", "5", "2", "3", "4"]);
+
+    // Touch: a quick swipe scrolls; a press and hold drags.
+    const touch = (id, steps) => handle(id).evaluate(async (target, steps) => {
+      const box = target.getBoundingClientRect();
+      const x = box.left + box.width / 2;
+      const send = (type, y) => target.dispatchEvent(new PointerEvent(type, {
+        bubbles: true, cancelable: true, pointerId: 7, pointerType: "touch",
+        isPrimary: true, button: type === "pointermove" ? -1 : 0, clientX: x, clientY: y,
+      }));
+      send("pointerdown", box.top + box.height / 2);
+      for (const [wait, y] of steps) {
+        await new Promise((resolve) => setTimeout(resolve, wait));
+        send("pointermove", y);
+      }
+      send("pointerup", steps.at(-1)[1]);
+    }, steps);
+    const above = (id) => page.locator(`.reorder-item[data-artwork-id="${id}"]`)
+      .evaluate((item) => item.getBoundingClientRect().top + 4);
+    await touch("4", [[50, await above("1")]]);
+    assert.deepEqual(await order(), ["1", "5", "2", "3", "4"]);
+    await touch("4", [[450, await above("1") + 10], [20, await above("1")]]);
+    assert.deepEqual(await order(), ["4", "1", "5", "2", "3"]);
+
+    if (process.env.INKHIBIT_SCREENSHOT_DIR) {
+      for (const width of [375, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.locator("#reorder-panel").screenshot({ path: path.join(process.env.INKHIBIT_SCREENSHOT_DIR, `reorder-${width}.png`) });
+      }
+    }
+
+    // Save sends the draft; the frame keeps its photo and schedule.
+    await page.getByRole("button", { name: "Save order" }).click();
+    await page.getByText("Order saved. The photo on the frame and its schedule stay the same.").waitFor();
+    assert.deepEqual(frameCommands.slice(commandsBeforeOrder), [["order", "4,1,5,2,3"]]);
+    assert.deepEqual(await gridOrder(), ["4", "1", "5", "2", "3"]);
+    assert.equal(await reorder.isVisible(), true);
+    await refresh();
+    assert.deepEqual(await gridOrder(), ["4", "1", "5", "2", "3"]);
+
+    // A photo uploaded elsewhere makes the draft stale; the server refuses it.
+    await reorder.click();
+    await page.locator("#reorder-panel").waitFor();
+    await page.getByRole("button", { name: "Move down: Artwork 4" }).click();
+    album.set("6", tinyPng);
+    frameOrder.push("6");
+    await page.getByRole("button", { name: "Save order" }).click();
+    await page.locator("#gallery-feedback.error").getByText(/The album changed while you were reordering/).waitFor();
+    assert.equal(await page.locator("#reorder-panel").isVisible(), true);
+    assert.deepEqual(frameOrder, ["4", "1", "5", "2", "3", "6"]);
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await refresh();
+    assert.deepEqual(await gridOrder(), ["4", "1", "5", "2", "3", "6"]);
+    assert.equal(await page.locator("#frame-preview").getAttribute("src"), "/api/album/1");
+    assert.equal(await schedule.textContent(), oldSchedule);
     assert.deepEqual(errors, []);
     assert(methods.includes("POST") && methods.includes("DELETE"));
-    console.log("PASS: album flows, frame controls, large IDs, pagination, slideshow, mobile layouts, and reload.");
+    console.log("PASS: album flows, frame controls, reordering, large IDs, pagination, slideshow, mobile layouts, and reload.");
   } finally {
     if (browser) await browser.close();
     await new Promise((resolve) => server.close(resolve));

@@ -83,6 +83,13 @@ const lastPageButton = document.querySelector("#page-last");
 const pageNumbers = document.querySelector("#page-numbers");
 const pageJumpForm = document.querySelector("#page-jump-form");
 const pageJumpInput = document.querySelector("#page-jump");
+const reorderButton = document.querySelector("#reorder-album");
+const reorderPanel = document.querySelector("#reorder-panel");
+const reorderList = document.querySelector("#reorder-list");
+const reorderSave = document.querySelector("#reorder-save");
+const reorderCancel = document.querySelector("#reorder-cancel");
+const reorderActions = reorderPanel.querySelector(".reorder-actions");
+const viewNav = document.querySelector(".view-nav");
 
 const context = canvas.getContext("2d");
 
@@ -129,6 +136,16 @@ let frameChangeFeedback = "";
 let shuffleFeedback = "";
 let shuffleFeedbackError = false;
 let frameIntervalInitialized = false;
+// Album order as saved on the frame, or null without a rotation worker.
+let frameOrder = null;
+// The frame order covers exactly the loaded album.
+let frameOrderSynced = false;
+// IDs being arranged in Reorder mode; null otherwise.
+let reorderDraft = null;
+let reorderSaving = false;
+let reorderDrag = null;
+let orderCheckVersion = 0;
+const LONG_PRESS_MS = 350;
 
 // The server owns the album. This is a browser snapshot of its IDs.
 const collection = [];
@@ -140,7 +157,11 @@ function syncEditorControls() {
   saveButton.disabled = !ready;
   addButton.disabled = !ready || !canEditAlbum;
   addButton.textContent = albumAction === "upload" ? "Adding artwork…" : "Add to gallery ＋";
-  refreshAlbumButton.disabled = !signedIn || albumAction !== null;
+  refreshAlbumButton.disabled = !signedIn || albumAction !== null || reorderDraft !== null;
+  reorderButton.hidden = !signedIn || !albumReady || frameOrder === null
+    || collection.length < 2 || reorderDraft !== null;
+  reorderButton.disabled = albumAction !== null;
+  reorderSave.disabled = reorderCancel.disabled = reorderSaving;
   logoutButton.disabled = albumAction === "upload" || albumAction === "delete";
   collectionGrid.setAttribute("aria-busy", String(albumAction !== null));
   for (const button of collectionGrid.querySelectorAll(".delete-artwork")) {
@@ -484,10 +505,19 @@ async function loadAlbum() {
     if (!Array.isArray(ids) || !ids.every(isAlbumId) || new Set(ids).size !== ids.length) {
       throw new Error("The server returned an invalid album list.");
     }
+    const order = await loadFrameOrder();
     if (currentSession !== sessionVersion) return;
+    frameOrder = order;
+    const rank = new Map((order ?? []).map((id, index) => [id, index]));
+    const known = new Set(ids);
+    frameOrderSynced = order !== null && order.length === ids.length
+      && order.every((id) => known.has(id));
+    // Show the frame's order; images it has not picked up yet go last.
+    const sorted = ids.map((id, index) => [rank.get(id) ?? (order?.length ?? 0) + index, id])
+      .sort((a, b) => a[0] - b[0]).map(([, id]) => id);
     collection.length = 0;
-    for (const id of ids) collection.push(albumArtwork(id));
-    if (!ids.includes(selectedArtworkId)) selectedArtworkId = ids[0] ?? null;
+    for (const id of sorted) collection.push(albumArtwork(id));
+    if (!ids.includes(selectedArtworkId)) selectedArtworkId = sorted[0] ?? null;
     if (collectionPreview.complete && !collectionPreview.naturalWidth) {
       collectionPreview.removeAttribute("src");
     }
@@ -508,6 +538,20 @@ async function loadAlbum() {
 }
 
 refreshAlbumButton.addEventListener("click", () => void loadAlbum());
+
+// Returns the frame's album order, or null if this server has no frame.
+async function loadFrameOrder() {
+  try {
+    const response = await albumRequest(`${FRAME_URL}/order`);
+    if (!response.ok) return null;
+    const data = await response.json().catch(() => null);
+    const ids = data?.images;
+    if (!Array.isArray(ids) || !ids.every(isAlbumId) || new Set(ids).size !== ids.length) return null;
+    return ids;
+  } catch {
+    return null;
+  }
+}
 
 function nearestColor(red, green, blue) {
   let closest = PALETTE[0];
@@ -912,6 +956,12 @@ logoutButton.addEventListener("click", () => {
   renderFrame();
   albumAction = null;
   albumReady = false;
+  endReorderDrag();
+  reorderDraft = null;
+  reorderSaving = false;
+  frameOrder = null;
+  frameOrderSynced = false;
+  orderCheckVersion++;
   collection.length = 0;
   collectionPage = 1;
   selectedArtworkId = null;
@@ -1193,6 +1243,13 @@ function renderCollection() {
   slideshowButton.disabled = collection.length < 2;
   if (collection.length < 2) pauseSlideshow();
   renderPagination();
+  const reordering = reorderDraft !== null;
+  reorderPanel.hidden = !reordering;
+  collectionGrid.hidden = reordering;
+  if (reordering) {
+    collectionPagination.hidden = true;
+    collectionListEmpty.hidden = true;
+  }
   updateSelection();
   syncEditorControls();
 }
@@ -1312,6 +1369,335 @@ slideshowInterval.addEventListener("change", () => {
   if (slideshowTimer !== null) nextChangeAt = Date.now() + intervalMilliseconds();
   updateSlideshowStatus();
 });
+
+// Reorder mode edits a local draft; the frame changes only on Save order.
+reorderButton.addEventListener("click", async () => {
+  if (reorderButton.disabled || reorderDraft !== null) return;
+  const session = sessionVersion;
+  await loadAlbum();
+  if (session !== sessionVersion || !albumReady || reorderDraft !== null) return;
+  if (!frameOrderSynced) {
+    setGalleryFeedback(frameOrder === null
+      ? "Album order is unavailable. Check that the frame is running, then try again."
+      : "The frame is still catching up with album changes. Try again in a moment.", true);
+    return;
+  }
+  if (collection.length < 2) return;
+  reorderDraft = collection.map((artwork) => artwork.id);
+  renderReorderList();
+  renderCollection();
+  setGalleryFeedback("Arrange the photos, then choose Save order.");
+  reorderSave.focus({ preventScroll: true });
+});
+
+function renderReorderList() {
+  const items = reorderDraft.map((id) => {
+    const artwork = albumArtwork(id);
+    const item = document.createElement("li");
+    item.className = "reorder-item";
+    item.dataset.artworkId = id;
+
+    const handle = document.createElement("div");
+    handle.className = "reorder-handle";
+    handle.title = `Drag ${artwork.name}`;
+    handle.setAttribute("aria-hidden", "true");
+    handle.addEventListener("pointerdown", startReorderPointer);
+    handle.addEventListener("contextmenu", (event) => event.preventDefault());
+
+    const image = document.createElement("img");
+    image.src = artwork.url;
+    image.alt = "";
+    image.loading = "lazy";
+    image.width = WIDTH;
+    image.height = HEIGHT;
+    image.draggable = false;
+
+    const label = document.createElement("span");
+    label.className = "reorder-label";
+    const name = document.createElement("span");
+    name.className = "reorder-name";
+    name.textContent = artwork.name;
+    const position = document.createElement("small");
+    position.className = "reorder-position";
+    label.append(name, position);
+
+    const moves = document.createElement("div");
+    moves.className = "reorder-moves";
+    for (const [direction, text] of [[-1, "Move up"], [1, "Move down"]]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `button secondary ${direction < 0 ? "move-up" : "move-down"}`;
+      button.textContent = text;
+      button.setAttribute("aria-label", `${text}: ${artwork.name}`);
+      button.addEventListener("click", () => moveWithButton(id, direction));
+      moves.append(button);
+    }
+
+    item.append(handle, image, label, moves);
+    return item;
+  });
+  reorderList.replaceChildren(...items);
+  updateReorderItems();
+}
+
+function updateReorderItems() {
+  const items = reorderList.querySelectorAll(".reorder-item");
+  items.forEach((item, index) => {
+    item.querySelector(".reorder-position").textContent = `Position ${index + 1} of ${items.length}`;
+    item.querySelector(".move-up").disabled = reorderSaving || index === 0;
+    item.querySelector(".move-down").disabled = reorderSaving || index === items.length - 1;
+  });
+}
+
+function reorderItem(id) {
+  return [...reorderList.children].find((item) => item.dataset.artworkId === id);
+}
+
+// Moves one photo in the draft and the list without rebuilding it.
+function moveDraft(id, to) {
+  const from = reorderDraft.indexOf(id);
+  if (from === -1 || to === from) return false;
+  reorderDraft.splice(from, 1);
+  reorderDraft.splice(to, 0, id);
+  const item = reorderItem(id);
+  const items = [...reorderList.querySelectorAll(".reorder-item")].filter((other) => other !== item);
+  reorderList.insertBefore(item, items[to] ?? null);
+  updateReorderItems();
+  setGalleryFeedback(`Artwork ${id} moved to position ${to + 1} of ${reorderDraft.length}. Not saved yet.`);
+  return true;
+}
+
+function moveWithButton(id, direction) {
+  if (reorderSaving || reorderDraft === null) return;
+  const to = reorderDraft.indexOf(id) + direction;
+  if (to < 0 || to >= reorderDraft.length) return;
+  moveDraft(id, to);
+  // Keep focus on the moved photo; at an edge, its other button stays usable.
+  const item = reorderItem(id);
+  const button = item.querySelector(direction < 0 ? ".move-up" : ".move-down");
+  (button.disabled ? item.querySelector(direction < 0 ? ".move-down" : ".move-up") : button)
+    .focus({ preventScroll: true });
+  item.scrollIntoView({ block: "nearest" });
+}
+
+function startReorderPointer(event) {
+  if (reorderSaving || reorderDrag || reorderDraft === null || !event.isPrimary || event.button !== 0) return;
+  const handle = event.currentTarget;
+  const item = handle.closest(".reorder-item");
+  reorderDrag = {
+    handle,
+    item,
+    id: item.dataset.artworkId,
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    y: event.clientY,
+    active: false,
+    timer: null,
+    frame: null,
+    target: null,
+    marker: null,
+  };
+  try {
+    handle.setPointerCapture(event.pointerId);
+  } catch {
+    // Document listeners still track the pointer without capture.
+  }
+  if (event.pointerType === "mouse") {
+    event.preventDefault();
+    activateReorderDrag();
+  } else {
+    // Touch and pen must hold still first, so swiping keeps scrolling the page.
+    reorderDrag.timer = window.setTimeout(activateReorderDrag, LONG_PRESS_MS);
+  }
+}
+
+function activateReorderDrag() {
+  const drag = reorderDrag;
+  if (!drag || drag.active) return;
+  drag.timer = null;
+  drag.active = true;
+  drag.marker = document.createElement("li");
+  drag.marker.className = "reorder-marker";
+  drag.marker.setAttribute("aria-hidden", "true");
+  drag.item.classList.add("dragging");
+  reorderList.classList.add("is-dragging");
+  navigator.vibrate?.(10);
+  updateDropTarget();
+  drag.frame = window.requestAnimationFrame(autoScrollReorder);
+}
+
+function updateDropTarget() {
+  const drag = reorderDrag;
+  if (!drag?.active) return;
+  const items = [...reorderList.querySelectorAll(".reorder-item")].filter((item) => item !== drag.item);
+  let target = items.length;
+  for (let index = 0; index < items.length; index++) {
+    const box = items[index].getBoundingClientRect();
+    if (drag.y < box.top + box.height / 2) {
+      target = index;
+      break;
+    }
+  }
+  if (drag.target === target && drag.marker.isConnected) return;
+  drag.target = target;
+  reorderList.insertBefore(drag.marker, items[target] ?? null);
+}
+
+// Scroll while the finger or pointer rests near the top or bottom edge.
+function autoScrollReorder() {
+  const drag = reorderDrag;
+  if (!drag?.active) return;
+  const edge = 72;
+  const top = Math.max(0, reorderActions.getBoundingClientRect().bottom);
+  const navBox = viewNav.getBoundingClientRect();
+  const bottom = getComputedStyle(viewNav).position === "fixed" && navBox.top > innerHeight / 2
+    ? navBox.top : innerHeight;
+  let delta = 0;
+  if (drag.y < top + edge) delta = -Math.ceil((top + edge - drag.y) / 6);
+  else if (drag.y > bottom - edge) delta = Math.ceil((drag.y - (bottom - edge)) / 6);
+  if (delta) {
+    window.scrollBy({ top: delta, behavior: "instant" });
+    updateDropTarget();
+  }
+  drag.frame = window.requestAnimationFrame(autoScrollReorder);
+}
+
+function endReorderDrag() {
+  const drag = reorderDrag;
+  if (!drag) return null;
+  reorderDrag = null;
+  if (drag.timer !== null) window.clearTimeout(drag.timer);
+  if (drag.frame !== null) window.cancelAnimationFrame(drag.frame);
+  drag.marker?.remove();
+  drag.item.classList.remove("dragging");
+  reorderList.classList.remove("is-dragging");
+  if (drag.handle.hasPointerCapture(drag.pointerId)) drag.handle.releasePointerCapture(drag.pointerId);
+  return drag;
+}
+
+document.addEventListener("pointermove", (event) => {
+  const drag = reorderDrag;
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  drag.y = event.clientY;
+  if (!drag.active) {
+    // Moving before the hold completes is a scroll, not a drag.
+    if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) > 8) endReorderDrag();
+    return;
+  }
+  event.preventDefault();
+  updateDropTarget();
+});
+
+document.addEventListener("pointerup", (event) => {
+  if (!reorderDrag || event.pointerId !== reorderDrag.pointerId) return;
+  const drag = endReorderDrag();
+  if (drag.active && drag.target !== null) moveDraft(drag.id, drag.target);
+});
+
+document.addEventListener("pointercancel", (event) => {
+  if (reorderDrag && event.pointerId === reorderDrag.pointerId) endReorderDrag();
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && reorderDrag) {
+    endReorderDrag();
+    setGalleryFeedback("Drag cancelled.");
+  }
+});
+
+// Once a hold turns into a drag, stop the page from scrolling under it.
+document.addEventListener("touchmove", (event) => {
+  if (reorderDrag?.active && event.cancelable) event.preventDefault();
+}, { passive: false });
+
+function leaveReorder() {
+  endReorderDrag();
+  reorderDraft = null;
+  reorderList.replaceChildren();
+  renderCollection();
+}
+
+reorderCancel.addEventListener("click", () => {
+  if (reorderSaving || reorderDraft === null) return;
+  leaveReorder();
+  setGalleryFeedback("Order unchanged.");
+  reorderButton.focus({ preventScroll: true });
+});
+
+reorderSave.addEventListener("click", async () => {
+  if (reorderSaving || reorderDraft === null) return;
+  endReorderDrag();
+  const session = sessionVersion;
+  const ids = reorderDraft.slice();
+  reorderSaving = true;
+  updateReorderItems();
+  syncEditorControls();
+  setGalleryFeedback("Saving order…");
+  try {
+    const response = await albumRequest(`${FRAME_URL}/order`, {
+      method: "POST",
+      headers: { "X-Inkhibit-Frame": "1", "Content-Type": "text/plain" },
+      body: ids.join(","),
+    });
+    if (session !== sessionVersion) return;
+    if (response.status === 409) {
+      throw new Error("The album changed while you were reordering. Cancel, then reorder again.");
+    }
+    if (response.status !== 202) {
+      throw new Error(`Could not save the order. The server returned HTTP ${response.status}.`);
+    }
+    reorderSaving = false;
+    const byId = new Map(collection.map((artwork) => [artwork.id, artwork]));
+    collection.splice(0, collection.length, ...ids.map((id) => byId.get(id) ?? albumArtwork(id)));
+    frameOrder = ids;
+    leaveReorder();
+    setGalleryFeedback("Order saved. The photo on the frame and its schedule stay the same.");
+    reorderButton.focus({ preventScroll: true });
+    void confirmFrameOrder(ids, session);
+  } catch (error) {
+    if (session !== sessionVersion) return;
+    setGalleryFeedback(error instanceof TypeError || error.name === "TimeoutError"
+      ? "Could not confirm the new order. Refresh the album to check it."
+      : error.message, true);
+  } finally {
+    if (session === sessionVersion) {
+      reorderSaving = false;
+      if (reorderDraft !== null) updateReorderItems();
+      syncEditorControls();
+    }
+  }
+});
+
+// The frame applies a saved order after any pending update. If an upload or
+// deletion raced it, the frame drops the request; tell the user.
+async function confirmFrameOrder(ids, session) {
+  const check = ++orderCheckVersion;
+  const deadline = Date.now() + 5 * 60 * 1000;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => window.setTimeout(resolve, 1500));
+    if (session !== sessionVersion || check !== orderCheckVersion) return;
+    let data;
+    try {
+      const response = await albumRequest(`${FRAME_URL}/order`);
+      if (!response.ok) continue;
+      data = await response.json();
+    } catch {
+      continue;
+    }
+    if (session !== sessionVersion || check !== orderCheckVersion) return;
+    if (data?.pending) continue;
+    // Ignore photos uploaded since the save; they join the end of the order.
+    const wanted = new Set(ids);
+    const applied = Array.isArray(data?.images) ? data.images.filter((id) => wanted.has(id)) : [];
+    const saved = applied.length === ids.length && applied.every((id, index) => id === ids[index]);
+    if (!saved && reorderDraft === null) {
+      setGalleryFeedback("The album changed before the new order was applied. Review the order and save again.", true);
+      void loadAlbum();
+    }
+    return;
+  }
+}
 
 showView();
 renderCollection();

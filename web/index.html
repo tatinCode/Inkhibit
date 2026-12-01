@@ -163,9 +163,20 @@
 
       <div class="collection-list-heading">
         <h3>The collection</h3>
-        <button id="refresh-album" type="button" class="button secondary" disabled>Refresh album</button>
+        <div class="collection-actions">
+          <button id="reorder-album" type="button" class="button secondary" hidden>Reorder</button>
+          <button id="refresh-album" type="button" class="button secondary" disabled>Refresh album</button>
+        </div>
       </div>
       <div id="collection-grid" class="collection-grid" aria-label="Artwork collection"></div>
+      <div id="reorder-panel" class="reorder-panel" hidden>
+        <div class="reorder-actions">
+          <button id="reorder-save" type="button" class="button primary">Save order</button>
+          <button id="reorder-cancel" type="button" class="button secondary">Cancel</button>
+        </div>
+        <p id="reorder-help" class="reorder-help">Drag a photo by its handle. On a touch screen, press and hold the handle, then drag. Move up and Move down also work with a keyboard. Nothing changes until you save.</p>
+        <ol id="reorder-list" class="reorder-list" aria-label="Album order" aria-describedby="reorder-help"></ol>
+      </div>
       <p id="collection-list-empty" class="collection-list-empty">Nothing here just yet. Your next favorite is a few clicks away.</p>
       <div id="collection-pagination" class="gallery-pagination" hidden>
         <div class="pagination-info">

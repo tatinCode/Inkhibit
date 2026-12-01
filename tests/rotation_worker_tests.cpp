@@ -453,6 +453,84 @@ void shuffle_controls()
     REQUIRE(recorder.snapshot_displays().empty());
 }
 
+void order_controls()
+{
+    TemporaryDirectory directory;
+    album::AlbumStore store(directory.path);
+    add_images(store, 4);
+    album::RotationState saved;
+    saved.order = {1, 2, 3, 4};
+    saved.remaining = {2, 3, 4};
+    saved.history = {1};
+    saved.history_position = 0;
+    const auto deadline = std::chrono::time_point_cast<std::chrono::seconds>(
+        Clock::now() + 1h);
+    saved.next_change = deadline;
+    album::save_rotation_state(directory.path, saved);
+
+    Recorder recorder;
+    std::atomic<bool> hold_cooldown{false};
+    recorder.before_refresh = [&](auto, const auto& control) {
+        return !hold_cooldown.load() || control.wait_for_cooldown(30s);
+    };
+    const auto await_status = [&](album::RotationWorker& worker, auto predicate) {
+        const auto until = Steady::now() + prompt;
+        do {
+            const auto status = worker.status();
+            if (status.ready && predicate(status)) return true;
+            std::this_thread::sleep_for(5ms);
+        } while (Steady::now() < until);
+        return false;
+    };
+    {
+        album::RotationWorker worker(
+            store, directory.path, recorder.display(), recorder.errors_handler());
+        Running running(worker);
+        REQUIRE(await_status(worker, [](auto s) { return !s.busy && s.displayed == 1; }));
+        REQUIRE(worker.order() == (Ids{1, 2, 3, 4}));
+        REQUIRE(!worker.request_order({1, 2, 3}));       // Stale: missing an image.
+        REQUIRE(!worker.request_order({1, 2, 3, 5}));    // Unknown image.
+        REQUIRE(!worker.request_order({1, 2, 3, 3}));    // Duplicate.
+        REQUIRE(worker.request_order({4, 1, 3, 2}));
+        REQUIRE(await_status(worker, [](auto s) { return !s.busy && !s.order_pending; }));
+        REQUIRE(worker.order() == (Ids{4, 1, 3, 2}));
+        REQUIRE(worker.status().next_change == deadline);
+
+        // Queued during a cooldown, then applied after cancellation without a refresh.
+        hold_cooldown.store(true);
+        REQUIRE(worker.request_navigation(album::RotationDirection::next));
+        REQUIRE(await_status(worker, [](auto s) { return s.can_cancel; }));
+        REQUIRE(worker.request_order({1, 2, 3, 4}));
+        REQUIRE(worker.status().order_pending);
+        REQUIRE(worker.order() == (Ids{4, 1, 3, 2}));
+        REQUIRE(worker.request_cancel());
+        REQUIRE(await_status(worker, [](auto s) {
+            return !s.busy && !s.order_pending && s.displayed == 1;
+        }));
+        REQUIRE(worker.order() == (Ids{1, 2, 3, 4}));
+        REQUIRE(worker.request_order({3, 4, 2, 1}));
+        REQUIRE(await_status(worker, [](auto s) { return !s.busy && !s.order_pending; }));
+        REQUIRE(running.stop() < prompt);
+    }
+    REQUIRE(recorder.snapshot_displays().empty());
+    REQUIRE(recorder.snapshot_errors().empty());
+
+    const auto reloaded = album::load_rotation_state(directory.path);
+    REQUIRE(reloaded && reloaded->order == (Ids{3, 4, 2, 1}));
+    REQUIRE(reloaded->remaining == (Ids{3, 4, 2}));
+    REQUIRE(reloaded->history == Ids{1});
+
+    // The order survives a restart.
+    hold_cooldown.store(false);
+    album::RotationWorker worker(
+        store, directory.path, recorder.display(), recorder.errors_handler());
+    Running running(worker);
+    REQUIRE(await_status(worker, [](auto s) { return !s.busy; }));
+    REQUIRE(worker.order() == (Ids{3, 4, 2, 1}));
+    REQUIRE(running.stop() < prompt);
+    REQUIRE(recorder.snapshot_displays().empty());
+}
+
 void resume_waiting()
 {
     TemporaryDirectory directory;
@@ -697,6 +775,7 @@ int main(int argc, char** argv)
             {"frame_commands", frame_commands},
             {"cancel_cooldown", cancel_cooldown},
             {"shuffle_controls", shuffle_controls},
+            {"order_controls", order_controls},
             {"resume_waiting", resume_waiting},
             {"resume_paused", resume_paused},
             {"album_change_wakes", album_change_wakes},

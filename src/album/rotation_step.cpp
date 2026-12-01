@@ -137,6 +137,10 @@ RotationStepResult run_rotation_step(
     if (command.shuffle) {
         set_rotation_shuffle(updated, *command.shuffle, random);
     }
+    if (command.order) {
+        // A concurrent upload or deletion makes the request stale; drop it.
+        set_rotation_order(updated, *command.order);
+    }
     if (command.reshuffle) {
         reshuffle_rotation(updated, random);
     }

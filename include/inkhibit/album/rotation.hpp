@@ -71,6 +71,14 @@ namespace inkhibit::album {
     void set_rotation_shuffle(RotationState& state, bool shuffle,
             std::mt19937& random);
 
+    // Replaces the album order with a permutation of the current order.
+    // Returns false, leaving state unchanged, if the IDs do not match.
+    // With shuffle off, the remaining queue follows the new order but
+    // never re-adds consumed images. With shuffle on, the queue is kept.
+    // Never changes history or the deadline.
+    bool set_rotation_order(RotationState& state,
+            const std::vector<ImageId>& order);
+
     // These functions do not modify state.
     // Prepare a cycle before selecting Next if the queue needs replenishing.
     std::optional<RotationTarget> next_rotation_target(

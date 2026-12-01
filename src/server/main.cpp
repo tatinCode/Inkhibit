@@ -359,6 +359,7 @@ int main(int argc, char** argv) {
                          + ",\"shuffle\":" + boolean(status.shuffle)
                          + ",\"shufflePending\":" + boolean(status.shuffle_pending)
                          + ",\"canReshuffle\":" + boolean(status.can_reshuffle)
+                         + ",\"orderPending\":" + boolean(status.order_pending)
                          + ",\"phase\":\"" + phase + "\""
                          + ",\"panel\":\"" + panel + "\""
                          + ",\"cooldownRemainingMs\":" + cooldown_ms
@@ -419,6 +420,72 @@ int main(int argc, char** argv) {
                             : inkhibit::album::RotationDirection::previous);
                     }
                     response.status = accepted ? 202 : 409;
+                    });
+
+            server.Get("/api/frame/order",
+                    [&rotation, valid_album_host](const httplib::Request& request,
+                        httplib::Response& response) {
+                    if (!valid_album_host(request)) {
+                        response.status = 403;
+                        return;
+                    }
+                    response.set_header("Cache-Control", "no-store");
+                    if (!rotation) {
+                        response.status = 404;
+                        return;
+                    }
+                    const auto status = rotation->status();
+                    if (!status.ready) {
+                        response.status = 503;
+                        return;
+                    }
+                    const auto ids = rotation->order();
+                    std::string body = "{\"images\":[";
+                    for (std::size_t i = 0; i < ids.size(); ++i) {
+                        if (i != 0) body += ',';
+                        body += '"' + std::to_string(ids[i]) + '"';
+                    }
+                    body += "],\"pending\":";
+                    body += status.order_pending ? "true" : "false";
+                    body += "}\n";
+                    response.set_content(body, "application/json");
+                    });
+
+            server.Post("/api/frame/order",
+                    [&rotation, valid_album_host](const httplib::Request& request,
+                        httplib::Response& response) {
+                    if (!valid_album_host(request)
+                            || request.get_header_value_count("X-Inkhibit-Frame") != 1
+                            || request.get_header_value("X-Inkhibit-Frame") != "1") {
+                        response.status = 403;
+                        return;
+                    }
+                    if (!rotation) {
+                        response.status = 404;
+                        return;
+                    }
+                    // Comma-separated image IDs, in the new album order.
+                    std::vector<inkhibit::album::ImageId> order;
+                    const auto* cursor = request.body.data();
+                    const auto* end = cursor + request.body.size();
+                    bool valid = cursor != end;
+                    while (valid) {
+                        inkhibit::album::ImageId id = 0;
+                        const auto parsed = std::from_chars(cursor, end, id);
+                        valid = parsed.ec == std::errc{} && id != 0 && *cursor != '0';
+                        if (!valid) break;
+                        order.push_back(id);
+                        cursor = parsed.ptr;
+                        if (cursor == end) break;
+                        valid = *cursor == ',';
+                        ++cursor;
+                    }
+                    if (!valid) {
+                        response.status = 400;
+                        response.set_content("Send comma-separated image IDs.\n", "text/plain");
+                        return;
+                    }
+                    response.status = rotation->request_order(std::move(order)) ? 202 : 409;
                     });
 
             server.Get("/api/album",

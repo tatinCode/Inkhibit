@@ -420,15 +420,31 @@ queue survive a restart. Neither control changes display history, triggers a
 refresh, or resets the automatic countdown or hardware cooldown. If a frame
 update is pending, the queue change waits until that update ends.
 
+**Reorder** in the Gallery sets the album order. Drag a photo by its handle;
+on a touch screen, press and hold the handle first. **Move up** and **Move
+down** work with a keyboard. Nothing changes until **Save order**. With
+shuffle off, the photos still upcoming in this cycle follow the new order and
+photos already shown are not replayed; later cycles use the full order. With
+shuffle on, the shuffled queue is kept and the order applies once shuffle is
+turned off. Saving never refreshes the panel, changes history, or resets
+either countdown, and the order survives a restart. If a photo is uploaded or
+removed while you reorder, the save is refused so you can start again from
+the latest album.
+
 The hardware build exposes `GET /api/frame` and
-`POST /api/frame/{next,previous,interval,shuffle,reshuffle,cancel}` when album mode is enabled.
+`POST /api/frame/{next,previous,interval,shuffle,reshuffle,cancel}` when album mode is enabled,
+plus `GET` and `POST /api/frame/order`.
 Status includes `phase` (`idle`, `preparing`, `cooldown`, or `refreshing`),
-`canCancel`, `intervalPending`, `shuffle`, `shufflePending`, and `canReshuffle`.
+`canCancel`, `intervalPending`, `shuffle`, `shufflePending`, `canReshuffle`,
+and `orderPending`.
 The advisory hardware status is reported
 as `panel` (`ready`, `cooldown`, `recovery`, or `unknown`) with
 `cooldownRemainingMs` when a cooldown deadline is known.
 Commands require `X-Inkhibit-Frame: 1`; the interval body is a decimal count
 of seconds. The shuffle body is `on` or `off`; reshuffle needs no body.
+`GET /api/frame/order` returns `{"images":[...],"pending":false}` with string
+IDs in album order. The order body is the same IDs, comma-separated, and must
+include every image exactly once; otherwise the server returns `409`.
 When automatic rotation is paused, frame status reports
 `manualOnly: true` and `nextChange: null`. `202 Accepted` means the worker
 queued the request, not that it has finished; `409 Conflict` means the action was

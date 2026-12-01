@@ -67,7 +67,12 @@ mode on the Pi; **Reshuffle upcoming** only mixes the photos still in the
 current queue. Neither changes the photo shown, the interval, or cooldown.
 The browser preview slideshow is unaffected.
 
-Authentication and manual reordering are planned.
+**Reorder** in the Gallery arranges the album order used by the frame: drag
+a photo by its handle (press and hold first on touch screens) or use **Move
+up** and **Move down**. Edits stay in the browser until **Save order**. It is
+available only when the server runs the frame.
+
+Authentication is planned.
 
 ## Optional browser regression tests
 
