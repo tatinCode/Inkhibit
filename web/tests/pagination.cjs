@@ -24,6 +24,8 @@ async function main() {
   let onCancelRequest = null;
   let cancelTooLate = false;
   let queuedInterval = null;
+  let queuedShuffle = null;
+  let remaining = 3;
   const frameCommands = [];
   const server = http.createServer((request, response) => {
     const json = (status, data) =>
@@ -43,7 +45,18 @@ async function main() {
           return response.writeHead(409).end();
         }
         if (action === "cancel" && !frame.canCancel) return response.writeHead(409).end();
+        if (action === "reshuffle" && !frame.canReshuffle) return response.writeHead(409).end();
         frameCommands.push([action, body]);
+        if (action === "shuffle") {
+          if (frame.busy) {
+            queuedShuffle = body === "on";
+            frame.shufflePending = true;
+            frame.canReshuffle = false;
+          } else {
+            frame.shuffle = body === "on";
+            frame.canReshuffle = frame.shuffle && remaining >= 2;
+          }
+        }
         if (action === "interval") {
           if (frame.busy) {
             queuedInterval = Number(body);
@@ -378,7 +391,8 @@ async function main() {
     assert.equal(await page.locator(".collection-item.selected").getAttribute("data-artwork-id"), "9007199254740993");
 
     frame = { ready: true, busy: false, error: false, canNext: true, canPrevious: false,
-      displayed: "1", intervalSeconds: 180, nextChange: null, manualOnly: true };
+      displayed: "1", intervalSeconds: 180, nextChange: null, manualOnly: true,
+      shuffle: false, shufflePending: false, canReshuffle: false };
     album.set("1", tinyPng);
     album.set("2", tinyPng);
     await page.locator("#logout").click();
@@ -474,6 +488,42 @@ async function main() {
     await changeStatus.getByText("Too late to cancel. The panel is refreshing.", { exact: true }).waitFor();
     assert.equal(await cancel.isVisible(), false);
     assert.equal(await page.locator("#frame-save").isEnabled(), true);
+
+    const shuffle = page.getByRole("button", { name: "Shuffle", exact: true });
+    const reshuffle = page.getByRole("button", { name: "Reshuffle upcoming" });
+    const shuffleFeedback = page.locator("#frame-shuffle-feedback");
+    const schedule = page.locator("#frame-schedule");
+    assert.equal(await shuffle.getAttribute("aria-pressed"), "false");
+    assert.equal(await shuffle.textContent(), "Shuffle: Off");
+    assert.equal(await reshuffle.isDisabled(), true);
+    assert((await shuffle.boundingBox()).height >= 44);
+    const oldSchedule = await schedule.textContent();
+    const commandsBeforeShuffle = frameCommands.length;
+    await shuffle.click(); // Still refreshing; the control must not disturb the refresh.
+    await shuffleFeedback.getByText("Shuffle change queued.", { exact: true }).waitFor();
+    assert.equal(await shuffle.isDisabled(), true);
+    assert.equal(await shuffle.getAttribute("aria-pressed"), "false");
+    assert.equal(await shuffle.textContent(), "Shuffle: Off");
+    assert.equal(await panel.textContent(), "Panel: Refreshing");
+    assert.equal(queuedShuffle, true);
+    Object.assign(frame, { busy: false, phase: "idle", shufflePending: false,
+      shuffle: queuedShuffle, canReshuffle: true });
+    await page.locator("#frame-shuffle[aria-pressed='true']:enabled").waitFor();
+    assert.equal(await shuffle.textContent(), "Shuffle: On");
+    await reshuffle.click();
+    await shuffleFeedback.getByText("Reshuffle request accepted.", { exact: true }).waitFor();
+    remaining = 1;
+    frame.canReshuffle = false;
+    await page.locator("#frame-reshuffle:disabled").waitFor();
+    await shuffle.click();
+    await page.locator("#frame-shuffle[aria-pressed='false']:enabled").waitFor();
+    assert.equal(await shuffle.textContent(), "Shuffle: Off");
+    assert.equal(await reshuffle.isDisabled(), true);
+    assert.deepEqual(frameCommands.slice(commandsBeforeShuffle),
+      [["shuffle", "on"], ["reshuffle", ""], ["shuffle", "off"]]);
+    assert.equal(await schedule.textContent(), oldSchedule);
+    assert.equal(await page.locator("#frame-preview").getAttribute("src"), "/api/album/1");
+    assert.equal(await panel.textContent(), "Panel: Cooling down · 1:42 left");
     assert.deepEqual(errors, []);
     assert(methods.includes("POST") && methods.includes("DELETE"));
     console.log("PASS: album flows, frame controls, large IDs, pagination, slideshow, mobile layouts, and reload.");

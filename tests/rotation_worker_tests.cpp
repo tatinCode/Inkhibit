@@ -3,6 +3,7 @@
 #include "inkhibit/album/store.hpp"
 #include "album_png_fixture.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -365,6 +366,93 @@ void cancel_cooldown()
     REQUIRE(reloaded->next_change > Clock::now() + 9min);
 }
 
+void shuffle_controls()
+{
+    TemporaryDirectory directory;
+    album::AlbumStore store(directory.path);
+    add_images(store, 4);
+    album::RotationState saved;
+    saved.order = {1, 2, 3, 4};
+    saved.remaining = {2, 3, 4};
+    saved.history = {1};
+    saved.history_position = 0;
+    const auto deadline = std::chrono::time_point_cast<std::chrono::seconds>(
+        Clock::now() + 1h);
+    saved.next_change = deadline;
+    album::save_rotation_state(directory.path, saved);
+
+    Recorder recorder;
+    std::atomic<bool> hold_cooldown{false};
+    recorder.before_refresh = [&](auto, const auto& control) {
+        return !hold_cooldown.load() || control.wait_for_cooldown(30s);
+    };
+    const auto await_status = [&](album::RotationWorker& worker, auto predicate) {
+        const auto until = Steady::now() + prompt;
+        do {
+            const auto status = worker.status();
+            if (status.ready && predicate(status)) return true;
+            std::this_thread::sleep_for(5ms);
+        } while (Steady::now() < until);
+        return false;
+    };
+    {
+        album::RotationWorker worker(
+            store, directory.path, recorder.display(), recorder.errors_handler());
+        Running running(worker);
+        REQUIRE(await_status(worker, [](auto s) { return !s.busy && s.displayed == 1; }));
+        REQUIRE(!worker.status().shuffle && !worker.status().can_reshuffle);
+        REQUIRE(!worker.request_reshuffle());
+        REQUIRE(worker.request_shuffle(true));
+        REQUIRE(await_status(worker, [](auto s) {
+            return !s.busy && s.shuffle && s.can_reshuffle && !s.shuffle_pending;
+        }));
+        REQUIRE(worker.request_reshuffle());
+        REQUIRE(await_status(worker, [](auto s) { return !s.busy && !s.shuffle_pending; }));
+        REQUIRE(worker.status().next_change == deadline);
+
+        // Queued during a cooldown, then applied after cancellation without a refresh.
+        hold_cooldown.store(true);
+        REQUIRE(worker.request_navigation(album::RotationDirection::next));
+        REQUIRE(await_status(worker, [](auto s) { return s.can_cancel; }));
+        REQUIRE(worker.request_shuffle(false));
+        REQUIRE(worker.status().shuffle_pending && worker.status().shuffle);
+        REQUIRE(!worker.request_reshuffle()); // Shuffle is being turned off.
+        REQUIRE(worker.request_cancel());
+        REQUIRE(await_status(worker, [](auto s) {
+            return !s.busy && !s.shuffle && !s.can_reshuffle && s.displayed == 1;
+        }));
+        REQUIRE(worker.request_shuffle(true));
+        REQUIRE(await_status(worker, [](auto s) { return !s.busy && s.shuffle; }));
+        REQUIRE(running.stop() < prompt);
+    }
+    REQUIRE(recorder.snapshot_displays().empty());
+    REQUIRE(recorder.snapshot_errors().empty());
+
+    auto reloaded = album::load_rotation_state(directory.path);
+    REQUIRE(reloaded && reloaded->settings.shuffle);
+    REQUIRE(reloaded->history == Ids{1});
+    auto sorted = reloaded->remaining;
+    std::sort(sorted.begin(), sorted.end());
+    REQUIRE(sorted == (Ids{2, 3, 4}));
+
+    // Shuffle survives a restart; turning it off restores album order.
+    hold_cooldown.store(false);
+    album::RotationWorker worker(
+        store, directory.path, recorder.display(), recorder.errors_handler());
+    Running running(worker);
+    REQUIRE(await_status(worker, [](auto s) { return !s.busy && s.shuffle; }));
+    const auto restarted = album::load_rotation_state(directory.path);
+    REQUIRE(restarted && restarted->remaining == reloaded->remaining);
+    REQUIRE(restarted->next_change == reloaded->next_change);
+    REQUIRE(worker.request_shuffle(false));
+    REQUIRE(await_status(worker, [](auto s) { return !s.busy && !s.shuffle; }));
+    REQUIRE(running.stop() < prompt);
+    reloaded = album::load_rotation_state(directory.path);
+    REQUIRE(reloaded && reloaded->remaining == (Ids{2, 3, 4}));
+    REQUIRE(reloaded->history == Ids{1});
+    REQUIRE(recorder.snapshot_displays().empty());
+}
+
 void resume_waiting()
 {
     TemporaryDirectory directory;
@@ -608,6 +696,7 @@ int main(int argc, char** argv)
             {"first_display", first_display},
             {"frame_commands", frame_commands},
             {"cancel_cooldown", cancel_cooldown},
+            {"shuffle_controls", shuffle_controls},
             {"resume_waiting", resume_waiting},
             {"resume_paused", resume_paused},
             {"album_change_wakes", album_change_wakes},

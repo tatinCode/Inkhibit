@@ -114,6 +114,11 @@
               <button id="frame-save" class="button secondary" type="submit" disabled>Save interval</button>
             </form>
             <p id="frame-feedback" class="feedback" role="status"></p>
+            <div class="frame-shuffle" role="group" aria-label="Frame playback order">
+              <button id="frame-shuffle" type="button" class="button secondary" aria-pressed="false" disabled><span>Shuffle<span id="frame-shuffle-state" aria-hidden="true"></span></span></button>
+              <button id="frame-reshuffle" type="button" class="button secondary" disabled>Reshuffle upcoming</button>
+            </div>
+            <p id="frame-shuffle-feedback" class="feedback" role="status"></p>
         </div>
       </div>
     </section>

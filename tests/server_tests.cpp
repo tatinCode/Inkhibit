@@ -820,14 +820,18 @@ void test_frame_without_display()
     const auto rejected = client.Get("/api/frame", wrong_host);
     REQUIRE(rejected && rejected->status == 403);
     const httplib::Headers command_header{{"X-Inkhibit-Frame", "1"}};
+    auto wrong_host_with_command = wrong_host;
+    wrong_host_with_command.emplace("X-Inkhibit-Frame", "1");
     const httplib::Headers duplicate_header{
         {"X-Inkhibit-Frame", "1"}, {"X-Inkhibit-Frame", "1"}};
-    for (const auto* action : {"next", "previous", "interval", "cancel"}) {
+    for (const auto* action : {"next", "previous", "interval", "shuffle", "reshuffle", "cancel"}) {
         const auto path = std::string("/api/frame/") + action;
         const auto missing = client.Post(path, "180", "text/plain");
         REQUIRE(missing && missing->status == 403);
         const auto duplicate = client.Post(path, duplicate_header, "180", "text/plain");
         REQUIRE(duplicate && duplicate->status == 403);
+        const auto untrusted = client.Post(path, wrong_host_with_command, "180", "text/plain");
+        REQUIRE(untrusted && untrusted->status == 403);
         const auto unavailable = client.Post(path, command_header, "180", "text/plain");
         REQUIRE(unavailable && unavailable->status == 404);
     }

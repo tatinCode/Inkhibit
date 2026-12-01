@@ -47,6 +47,9 @@ namespace inkhibit::album {
     struct RotationCommand {
         std::optional<RotationDirection> direction;
         std::optional<std::chrono::seconds> interval;
+        std::optional<bool> shuffle = std::nullopt;
+        // Applied after shuffle; ignored when shuffle is off.
+        bool reshuffle = false;
     };
 
     struct RotationStatus {
@@ -57,6 +60,10 @@ namespace inkhibit::album {
         bool can_previous = false;
         bool can_cancel = false;
         bool interval_pending = false;
+        bool shuffle = false;
+        // A shuffle change or reshuffle is queued until the pending update ends.
+        bool shuffle_pending = false;
+        bool can_reshuffle = false;
         RotationPhase phase = RotationPhase::idle;
         std::optional<ImageId> displayed;
         std::optional<std::chrono::system_clock::time_point> next_change;
@@ -89,6 +96,10 @@ namespace inkhibit::album {
             // One navigation at a time; the latest interval save is queued separately.
             bool request_navigation(RotationDirection direction);
             bool request_interval(std::chrono::seconds interval);
+            // Queued like interval saves. Neither refreshes the panel or
+            // changes the automatic deadline or hardware cooldown.
+            bool request_shuffle(bool shuffle);
+            bool request_reshuffle();
             bool request_cancel();
 
         private:
@@ -104,7 +115,11 @@ namespace inkhibit::album {
             RotationStatus status_;
             std::optional<RotationDirection> navigation_;
             std::optional<std::chrono::seconds> pending_interval_;
+            std::optional<bool> pending_shuffle_;
+            bool reshuffle_requested_ = false;
             bool cancel_requested_ = false;
+
+            bool settings_pending() const;
     };
 
 } // namespace inkhibit::album

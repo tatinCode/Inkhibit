@@ -133,6 +133,13 @@ RotationStepResult run_rotation_step(
         updated.settings.interval = *command.interval;
         if (updated.next_change) updated.next_change = deadline;
     }
+    // Reordering the queue leaves history, the deadline, and the panel alone.
+    if (command.shuffle) {
+        set_rotation_shuffle(updated, *command.shuffle, random);
+    }
+    if (command.reshuffle) {
+        reshuffle_rotation(updated, random);
+    }
     const bool due = rotation_change_due(updated, now);
 
     std::optional<RotationTarget> target;
