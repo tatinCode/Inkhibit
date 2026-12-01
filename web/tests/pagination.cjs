@@ -545,8 +545,9 @@ async function main() {
     await refresh();
     const reorder = page.getByRole("button", { name: "Reorder", exact: true });
     const order = () => page.locator(".reorder-item").evaluateAll((items) => items.map((item) => item.dataset.artworkId));
-    const gridOrder = () => page.locator(".collection-item").evaluateAll((items) => items.map((item) => item.dataset.artworkId));
+    const gridOrder = () => page.locator("#collection-grid .collection-item").evaluateAll((items) => items.map((item) => item.dataset.artworkId));
     const handle = (id) => page.locator(`.reorder-item[data-artwork-id="${id}"] .reorder-handle`);
+    const card = (id) => page.locator(`.reorder-item[data-artwork-id="${id}"]`);
     const commandsBeforeOrder = frameCommands.length;
     await reorder.click();
     await page.locator("#reorder-panel").waitFor();
@@ -555,6 +556,10 @@ async function main() {
     assert.equal(await page.locator("#refresh-album").isDisabled(), true);
     assert.deepEqual(await order(), ["1", "2", "3", "4", "5"]);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    const firstMobile = await card("1").boundingBox();
+    const secondMobile = await card("2").boundingBox();
+    assert.equal(firstMobile.y, secondMobile.y);
+    assert(secondMobile.x > firstMobile.x);
     assert((await page.getByRole("button", { name: "Move up: Artwork 2" }).boundingBox()).height >= 44);
     assert((await handle("2").boundingBox()).height >= 44);
     assert.equal(await page.getByRole("button", { name: "Move up: Artwork 1" }).isDisabled(), true);
@@ -579,36 +584,39 @@ async function main() {
     await reorder.click();
     await page.locator("#reorder-panel").waitFor();
     const from = await handle("5").boundingBox();
-    const over = await page.locator('.reorder-item[data-artwork-id="2"]').boundingBox();
+    const over = await card("2").boundingBox();
     await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
     await page.mouse.down();
-    await page.mouse.move(from.x + from.width / 2, over.y + 4, { steps: 8 });
-    assert.equal(await page.locator(".reorder-marker").count(), 1);
+    await page.mouse.move(over.x + over.width / 4, over.y + over.height / 2, { steps: 8 });
+    assert.equal(await card("2").getAttribute("data-drop-side"), "before");
+    assert.deepEqual(await order(), ["1", "2", "3", "4", "5"]); // Marker doesn't shift the grid.
     assert.equal(await page.locator(".reorder-item.dragging").getAttribute("data-artwork-id"), "5");
     await page.mouse.up();
-    assert.equal(await page.locator(".reorder-marker").count(), 0);
+    assert.equal(await page.locator("[data-drop-side]").count(), 0);
     assert.deepEqual(await order(), ["1", "5", "2", "3", "4"]);
 
-    // Touch: a quick swipe scrolls; a press and hold drags.
+    // Touch: a quick swipe doesn't reorder; a press and hold drags across rows.
+    await page.setViewportSize({ width: 375, height: 1000 });
+    await handle("4").scrollIntoViewIfNeeded();
     const touch = (id, steps) => handle(id).evaluate(async (target, steps) => {
       const box = target.getBoundingClientRect();
-      const x = box.left + box.width / 2;
-      const send = (type, y) => target.dispatchEvent(new PointerEvent(type, {
+      const send = (type, x, y) => target.dispatchEvent(new PointerEvent(type, {
         bubbles: true, cancelable: true, pointerId: 7, pointerType: "touch",
         isPrimary: true, button: type === "pointermove" ? -1 : 0, clientX: x, clientY: y,
       }));
-      send("pointerdown", box.top + box.height / 2);
-      for (const [wait, y] of steps) {
+      send("pointerdown", box.left + box.width / 2, box.top + box.height / 2);
+      for (const [wait, x, y] of steps) {
         await new Promise((resolve) => setTimeout(resolve, wait));
-        send("pointermove", y);
+        send("pointermove", x, y);
       }
-      send("pointerup", steps.at(-1)[1]);
+      send("pointerup", ...steps.at(-1).slice(1));
     }, steps);
-    const above = (id) => page.locator(`.reorder-item[data-artwork-id="${id}"]`)
-      .evaluate((item) => item.getBoundingClientRect().top + 4);
-    await touch("4", [[50, await above("1")]]);
+    const first = await card("1").boundingBox();
+    assert((await card("4").boundingBox()).y > first.y);
+    const beforeFirst = [first.x + first.width / 4, first.y + first.height / 2];
+    await touch("4", [[50, ...beforeFirst]]);
     assert.deepEqual(await order(), ["1", "5", "2", "3", "4"]);
-    await touch("4", [[450, await above("1") + 10], [20, await above("1")]]);
+    await touch("4", [[450, ...beforeFirst]]);
     assert.deepEqual(await order(), ["4", "1", "5", "2", "3"]);
 
     if (process.env.INKHIBIT_SCREENSHOT_DIR) {
@@ -640,6 +648,21 @@ async function main() {
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await refresh();
     assert.deepEqual(await gridOrder(), ["4", "1", "5", "2", "3", "6"]);
+
+    // The draft spans the normal page boundary, then pagination returns.
+    for (let id = 7; id <= 25; id++) {
+      album.set(String(id), tinyPng);
+      frameOrder.push(String(id));
+    }
+    await refresh();
+    assert.equal((await gridOrder()).length, 24);
+    await reorder.click();
+    await page.locator("#reorder-panel").waitFor();
+    assert.equal((await order()).length, 25);
+    await page.getByRole("button", { name: "Move up: Artwork 25" }).click();
+    assert.deepEqual((await order()).slice(-2), ["25", "24"]);
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    assert.equal(await page.locator("#collection-pagination").isVisible(), true);
     assert.equal(await page.locator("#frame-preview").getAttribute("src"), "/api/album/1");
     assert.equal(await schedule.textContent(), oldSchedule);
     assert.deepEqual(errors, []);

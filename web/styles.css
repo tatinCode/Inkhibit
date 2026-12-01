@@ -935,24 +935,14 @@ body.locked > footer {
   line-height: 1.6;
 }
 
-.reorder-list {
-  display: grid;
-  gap: 8px;
+.reorder-grid {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .reorder-item {
-  display: grid;
-  grid-template-columns: 44px 72px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-  padding: 8px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
+  position: relative;
 }
 
 .reorder-item.dragging {
@@ -965,6 +955,7 @@ body.locked > footer {
   display: grid;
   place-items: center;
   align-self: stretch;
+  flex: 0 0 44px;
   min-height: 44px;
   border-radius: 5px;
   color: var(--muted);
@@ -986,70 +977,40 @@ body.locked > footer {
   background: #e8eddf;
 }
 
-.reorder-list.is-dragging,
-.reorder-list.is-dragging .reorder-handle {
+.reorder-grid.is-dragging,
+.reorder-grid.is-dragging .reorder-handle {
   cursor: grabbing;
   user-select: none;
   -webkit-user-select: none;
 }
 
-.reorder-item img {
-  display: block;
-  width: 72px;
-  height: auto;
-  aspect-ratio: 3 / 2;
-  border-radius: 3px;
-  object-fit: cover;
+.reorder-moves {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.reorder-moves .button {
+  padding: 4px;
+  line-height: 1.2;
+}
+
+.reorder-item[data-drop-side]::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  width: 4px;
+  border-radius: 2px;
+  background: var(--accent);
   pointer-events: none;
 }
 
-.reorder-label {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
+.reorder-item[data-drop-side="before"]::after {
+  left: -6px;
 }
 
-.reorder-name {
-  overflow: hidden;
-  font-size: 13px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.reorder-position {
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.reorder-moves {
-  display: flex;
-  gap: 6px;
-}
-
-.reorder-marker {
-  height: 4px;
-  border-radius: 2px;
-  background: var(--accent);
-}
-
-@media (max-width: 580px) {
-  .reorder-item {
-    grid-template-columns: 44px 60px minmax(0, 1fr);
-    gap: 8px;
-  }
-
-  .reorder-item img {
-    width: 60px;
-  }
-
-  .reorder-moves {
-    grid-column: 1 / -1;
-  }
-
-  .reorder-moves .button {
-    flex: 1;
-  }
+.reorder-item[data-drop-side="after"]::after {
+  right: -6px;
 }
 
 .collection-grid {

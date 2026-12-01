@@ -1193,6 +1193,23 @@ pageJumpForm.addEventListener("submit", (event) => {
   pageJumpInput.value = collectionPage;
 });
 
+function renderThumbnail(artwork, thumbnail) {
+  thumbnail.className = "artwork-pick";
+  const image = document.createElement("img");
+  image.src = artwork.url;
+  image.alt = "";
+  image.loading = "lazy";
+  image.width = WIDTH;
+  image.height = HEIGHT;
+  image.draggable = false;
+
+  const name = document.createElement("span");
+  name.textContent = artwork.name;
+  name.title = artwork.name;
+  thumbnail.append(image, name);
+  return thumbnail;
+}
+
 function renderCollection() {
   collectionPage = Math.max(1, Math.min(collectionPage, collectionPageCount()));
   collectionCount.textContent = `${collection.length} artwork${collection.length === 1 ? "" : "s"}`;
@@ -1205,22 +1222,9 @@ function renderCollection() {
     card.className = "collection-item";
     card.dataset.artworkId = artwork.id;
 
-    const selectButton = document.createElement("button");
+    const selectButton = renderThumbnail(artwork, document.createElement("button"));
     selectButton.type = "button";
-    selectButton.className = "artwork-pick";
     selectButton.addEventListener("click", () => selectArtwork(artwork.id));
-
-    const image = document.createElement("img");
-    image.src = artwork.url;
-    image.alt = "";
-    image.loading = "lazy";
-    image.width = WIDTH;
-    image.height = HEIGHT;
-
-    const name = document.createElement("span");
-    name.textContent = artwork.name;
-    name.title = artwork.name;
-    selectButton.append(image, name);
 
     const footer = document.createElement("div");
     footer.className = "collection-item-footer";
@@ -1394,7 +1398,7 @@ function renderReorderList() {
   const items = reorderDraft.map((id) => {
     const artwork = albumArtwork(id);
     const item = document.createElement("li");
-    item.className = "reorder-item";
+    item.className = "collection-item reorder-item";
     item.dataset.artworkId = id;
 
     const handle = document.createElement("div");
@@ -1404,22 +1408,12 @@ function renderReorderList() {
     handle.addEventListener("pointerdown", startReorderPointer);
     handle.addEventListener("contextmenu", (event) => event.preventDefault());
 
-    const image = document.createElement("img");
-    image.src = artwork.url;
-    image.alt = "";
-    image.loading = "lazy";
-    image.width = WIDTH;
-    image.height = HEIGHT;
-    image.draggable = false;
-
-    const label = document.createElement("span");
-    label.className = "reorder-label";
-    const name = document.createElement("span");
-    name.className = "reorder-name";
-    name.textContent = artwork.name;
+    const thumbnail = renderThumbnail(artwork, document.createElement("div"));
+    const footer = document.createElement("div");
+    footer.className = "collection-item-footer";
     const position = document.createElement("small");
     position.className = "reorder-position";
-    label.append(name, position);
+    footer.append(position, handle);
 
     const moves = document.createElement("div");
     moves.className = "reorder-moves";
@@ -1433,7 +1427,7 @@ function renderReorderList() {
       moves.append(button);
     }
 
-    item.append(handle, image, label, moves);
+    item.append(thumbnail, footer, moves);
     return item;
   });
   reorderList.replaceChildren(...items);
@@ -1468,7 +1462,7 @@ function moveDraft(id, to) {
 }
 
 function moveWithButton(id, direction) {
-  if (reorderSaving || reorderDraft === null) return;
+  if (reorderSaving || reorderDrag || reorderDraft === null) return;
   const to = reorderDraft.indexOf(id) + direction;
   if (to < 0 || to >= reorderDraft.length) return;
   moveDraft(id, to);
@@ -1491,6 +1485,7 @@ function startReorderPointer(event) {
     pointerId: event.pointerId,
     startX: event.clientX,
     startY: event.clientY,
+    x: event.clientX,
     y: event.clientY,
     active: false,
     timer: null,
@@ -1517,31 +1512,51 @@ function activateReorderDrag() {
   if (!drag || drag.active) return;
   drag.timer = null;
   drag.active = true;
-  drag.marker = document.createElement("li");
-  drag.marker.className = "reorder-marker";
-  drag.marker.setAttribute("aria-hidden", "true");
   drag.item.classList.add("dragging");
   reorderList.classList.add("is-dragging");
   navigator.vibrate?.(10);
-  updateDropTarget();
-  drag.frame = window.requestAnimationFrame(autoScrollReorder);
 }
 
 function updateDropTarget() {
   const drag = reorderDrag;
   if (!drag?.active) return;
-  const items = [...reorderList.querySelectorAll(".reorder-item")].filter((item) => item !== drag.item);
-  let target = items.length;
-  for (let index = 0; index < items.length; index++) {
-    const box = items[index].getBoundingClientRect();
-    if (drag.y < box.top + box.height / 2) {
-      target = index;
-      break;
-    }
+
+  // Find the first card in the pointer's row. Card bottoms are sorted
+  // top-to-bottom, so long albums don't require measuring every card.
+  const items = reorderList.children;
+  let start = 0;
+  let end = items.length;
+  while (start < end) {
+    const middle = Math.floor((start + end) / 2);
+    if (drag.y <= items[middle].getBoundingClientRect().bottom) end = middle;
+    else start = middle + 1;
   }
-  if (drag.target === target && drag.marker.isConnected) return;
-  drag.target = target;
-  reorderList.insertBefore(drag.marker, items[target] ?? null);
+
+  let index = Math.min(start, items.length - 1);
+  let before = false;
+  if (start < items.length) {
+    const rowTop = items[index].getBoundingClientRect().top;
+    for (; index < items.length; index++) {
+      const box = items[index].getBoundingClientRect();
+      if (box.top !== rowTop) {
+        index--;
+        break;
+      }
+      if (drag.x < box.left + box.width / 2) {
+        before = true;
+        break;
+      }
+    }
+    index = Math.min(index, items.length - 1);
+  }
+
+  const from = reorderDraft.indexOf(drag.id);
+  const slot = index + (before ? 0 : 1);
+  drag.target = slot - (slot > from ? 1 : 0);
+  // Decorate a card rather than inserting a grid cell that shifts the layout.
+  drag.marker?.removeAttribute("data-drop-side");
+  drag.marker = drag.target === from ? null : items[index];
+  if (drag.marker) drag.marker.dataset.dropSide = before ? "before" : "after";
 }
 
 // Scroll while the finger or pointer rests near the top or bottom edge.
@@ -1569,7 +1584,7 @@ function endReorderDrag() {
   reorderDrag = null;
   if (drag.timer !== null) window.clearTimeout(drag.timer);
   if (drag.frame !== null) window.cancelAnimationFrame(drag.frame);
-  drag.marker?.remove();
+  drag.marker?.removeAttribute("data-drop-side");
   drag.item.classList.remove("dragging");
   reorderList.classList.remove("is-dragging");
   if (drag.handle.hasPointerCapture(drag.pointerId)) drag.handle.releasePointerCapture(drag.pointerId);
@@ -1579,6 +1594,7 @@ function endReorderDrag() {
 document.addEventListener("pointermove", (event) => {
   const drag = reorderDrag;
   if (!drag || event.pointerId !== drag.pointerId) return;
+  drag.x = event.clientX;
   drag.y = event.clientY;
   if (!drag.active) {
     // Moving before the hold completes is a scroll, not a drag.
@@ -1587,6 +1603,7 @@ document.addEventListener("pointermove", (event) => {
   }
   event.preventDefault();
   updateDropTarget();
+  if (drag.frame === null) drag.frame = window.requestAnimationFrame(autoScrollReorder);
 });
 
 document.addEventListener("pointerup", (event) => {
