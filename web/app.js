@@ -65,6 +65,7 @@ const frameUnit = document.querySelector("#frame-unit");
 const frameSave = document.querySelector("#frame-save");
 const frameFeedback = document.querySelector("#frame-feedback");
 const frameShuffle = document.querySelector("#frame-shuffle");
+const frameShuffleState = document.querySelector("#frame-shuffle-state");
 const frameReshuffle = document.querySelector("#frame-reshuffle");
 const frameShuffleFeedback = document.querySelector("#frame-shuffle-feedback");
 const slideshowButton = document.querySelector("#slideshow-toggle");
@@ -289,6 +290,8 @@ function renderFrame() {
   const canSetShuffle = ready && typeof status.shuffle === "boolean"
     && !status.shufflePending && !frameSending;
   frameShuffle.setAttribute("aria-pressed", String(status?.shuffle === true));
+  frameShuffleState.textContent = typeof status?.shuffle === "boolean"
+    ? (status.shuffle ? ": On" : ": Off") : "";
   frameShuffle.disabled = !canSetShuffle;
   frameReshuffle.disabled = !canSetShuffle || !status.shuffle || !status.canReshuffle;
   const shuffleMessage = status?.shufflePending ? "Shuffle change queued." : shuffleFeedback;

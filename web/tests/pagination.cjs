@@ -494,6 +494,7 @@ async function main() {
     const shuffleFeedback = page.locator("#frame-shuffle-feedback");
     const schedule = page.locator("#frame-schedule");
     assert.equal(await shuffle.getAttribute("aria-pressed"), "false");
+    assert.equal(await shuffle.textContent(), "Shuffle: Off");
     assert.equal(await reshuffle.isDisabled(), true);
     assert((await shuffle.boundingBox()).height >= 44);
     const oldSchedule = await schedule.textContent();
@@ -502,11 +503,13 @@ async function main() {
     await shuffleFeedback.getByText("Shuffle change queued.", { exact: true }).waitFor();
     assert.equal(await shuffle.isDisabled(), true);
     assert.equal(await shuffle.getAttribute("aria-pressed"), "false");
+    assert.equal(await shuffle.textContent(), "Shuffle: Off");
     assert.equal(await panel.textContent(), "Panel: Refreshing");
     assert.equal(queuedShuffle, true);
     Object.assign(frame, { busy: false, phase: "idle", shufflePending: false,
       shuffle: queuedShuffle, canReshuffle: true });
     await page.locator("#frame-shuffle[aria-pressed='true']:enabled").waitFor();
+    assert.equal(await shuffle.textContent(), "Shuffle: On");
     await reshuffle.click();
     await shuffleFeedback.getByText("Reshuffle request accepted.", { exact: true }).waitFor();
     remaining = 1;
@@ -514,6 +517,7 @@ async function main() {
     await page.locator("#frame-reshuffle:disabled").waitFor();
     await shuffle.click();
     await page.locator("#frame-shuffle[aria-pressed='false']:enabled").waitFor();
+    assert.equal(await shuffle.textContent(), "Shuffle: Off");
     assert.equal(await reshuffle.isDisabled(), true);
     assert.deepEqual(frameCommands.slice(commandsBeforeShuffle),
       [["shuffle", "on"], ["reshuffle", ""], ["shuffle", "off"]]);
