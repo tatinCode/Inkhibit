@@ -125,6 +125,8 @@ async function main() {
       if (request.method === "DELETE") {
         if (failDelete) return response.writeHead(500).end();
         album.delete(id);
+        // The frame drops a removed photo from its order a moment later.
+        if (frameOrder) setTimeout(() => { frameOrder = frameOrder.filter((other) => other !== id); }, 1500);
         return response.writeHead(204).end();
       }
       if (request.method === "GET") {
@@ -229,7 +231,8 @@ async function main() {
     }
 
     await seed(73);
-    assert.equal(await page.locator("#reorder-album").isVisible(), false); // No frame order.
+    // Without a frame order, Edit still opens so photos can be removed.
+    assert.equal(await page.locator("#reorder-album").isVisible(), true);
     await page.locator("#page-next").click();
     await assertPage(2, 4, 73, 24);
     assert.equal(await page.locator(".artwork-pick span").first().innerText(), "Artwork 25");
@@ -316,20 +319,53 @@ async function main() {
     const preview = await page.locator("#preview").evaluate((canvas) => canvas.toDataURL().split(",")[1]);
     assert.deepEqual(lastUpload.body, Buffer.from(preview, "base64"));
 
+    // Photos are removed from Edit mode; the normal grid only previews them.
+    const editButton = page.getByRole("button", { name: "Edit", exact: true });
+    const cancelEdit = page.getByRole("button", { name: "Cancel", exact: true });
+    const removeInEdit = async (id, choice) => {
+      if (!(await page.locator("#reorder-panel").isVisible())) {
+        await editButton.click();
+        await page.locator("#reorder-panel").waitFor();
+      }
+      await page.getByRole("button", { name: `Remove Artwork ${id}`, exact: true }).click();
+      await page.locator(choice).click();
+    };
+    assert.equal(await page.locator("#collection-grid button[aria-label^='Remove']").count(), 0);
+    const viewport = page.viewportSize();
+    for (const width of [375, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      const editBox = await editButton.boundingBox();
+      const refreshBox = await page.locator("#refresh-album").boundingBox();
+      assert.equal(editBox.width, refreshBox.width, `Edit width at ${width}px`);
+      assert.equal(editBox.height, refreshBox.height, `Edit height at ${width}px`);
+    }
+    await page.setViewportSize(viewport);
+
     // Cancel preserves the collection; deleting the sole item on page 3 clamps to 2.
-    await page.locator(".delete-artwork").click();
-    await page.locator("#cancel-delete").click();
+    // Without frame controls, Edit can remove photos but not move them.
+    await removeInEdit(49, "#cancel-delete");
+    assert.equal(await page.locator(".reorder-moves").count(), 0);
+    assert.match(await page.locator("#reorder-help").innerText(), /frame isn't running/);
+    assert.equal(await page.locator(".reorder-item").count(), 49);
+    await cancelEdit.click();
     await assertPage(3, 3, 49, 1);
     failDelete = true;
-    await page.locator(".delete-artwork").click();
-    await page.locator("#confirm-delete").click();
+    await removeInEdit(49, "#confirm-delete");
     await page.locator("#gallery-feedback.error").waitFor();
     assert.equal(album.has("49"), true);
+    assert.equal(await page.locator(".reorder-item").count(), 49);
+    await cancelEdit.click();
     await assertPage(3, 3, 49, 1);
     failDelete = false;
-    await page.locator(".delete-artwork").click();
+    await editButton.click();
+    await page.getByRole("button", { name: "Remove Artwork 49", exact: true }).click();
+    assert.match(await page.locator("#delete-description").innerText(), /removed from the server album right away/);
     await page.locator("#confirm-delete").click();
     await page.waitForFunction(() => collection.length === 48);
+    assert.equal(await page.locator(".reorder-item").count(), 48);
+    assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Remove Artwork 48");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByText("Saved. The order is unchanged.").waitFor();
     await assertPage(2, 2, 48, 24);
     assert.equal(await page.locator("#page-jump").getAttribute("aria-invalid"), null);
 
@@ -357,9 +393,10 @@ async function main() {
     await page.locator("#slideshow-toggle").click();
 
     await seed(1);
-    await page.locator(".delete-artwork").click();
-    await page.locator("#confirm-delete").click();
+    await removeInEdit(1, "#confirm-delete");
     await page.waitForFunction(() => collection.length === 0);
+    assert.equal(await page.locator("#reorder-panel").isVisible(), false);
+    assert.equal(await editButton.isVisible(), false);
     assert.equal(await page.locator("#collection-pagination").isVisible(), false);
     assert.equal(await page.locator("#collection-empty").isVisible(), true);
 
@@ -538,15 +575,14 @@ async function main() {
     assert.equal(await page.locator("#frame-preview").getAttribute("src"), "/api/album/1");
     assert.equal(await panel.textContent(), "Panel: Cooling down · 1:42 left");
 
-    // Reorder: drafts stay local until saved, and saving sends only the order.
+    // Edit: order drafts stay local until saved, and saving sends only the order.
     album.clear();
     for (let id = 1; id <= 5; id++) album.set(String(id), tinyPng);
     await openView("Gallery", "gallery");
     await refresh();
-    const reorder = page.getByRole("button", { name: "Reorder", exact: true });
+    const reorder = page.getByRole("button", { name: "Edit", exact: true });
     const order = () => page.locator(".reorder-item").evaluateAll((items) => items.map((item) => item.dataset.artworkId));
     const gridOrder = () => page.locator("#collection-grid .collection-item").evaluateAll((items) => items.map((item) => item.dataset.artworkId));
-    const handle = (id) => page.locator(`.reorder-item[data-artwork-id="${id}"] .reorder-handle`);
     const card = (id) => page.locator(`.reorder-item[data-artwork-id="${id}"]`);
     const commandsBeforeOrder = frameCommands.length;
     await reorder.click();
@@ -561,7 +597,10 @@ async function main() {
     assert.equal(firstMobile.y, secondMobile.y);
     assert(secondMobile.x > firstMobile.x);
     assert((await page.getByRole("button", { name: "Move up: Artwork 2" }).boundingBox()).height >= 44);
-    assert((await handle("2").boundingBox()).height >= 44);
+    const removeBox = await page.getByRole("button", { name: "Remove Artwork 2", exact: true }).boundingBox();
+    const cardBox = await card("2").boundingBox();
+    assert(removeBox.width >= 44 && removeBox.height >= 44);
+    assert(removeBox.x + removeBox.width > cardBox.x + cardBox.width - 12 && removeBox.y < cardBox.y + 12);
     assert.equal(await page.getByRole("button", { name: "Move up: Artwork 1" }).isDisabled(), true);
 
     // Keyboard: Move up twice; focus stays on the moved photo.
@@ -583,7 +622,7 @@ async function main() {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await reorder.click();
     await page.locator("#reorder-panel").waitFor();
-    const from = await handle("5").boundingBox();
+    const from = await card("5").boundingBox();
     const over = await card("2").boundingBox();
     await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
     await page.mouse.down();
@@ -608,8 +647,8 @@ async function main() {
 
     // Touch: a quick swipe doesn't reorder; a press and hold drags across rows.
     await page.setViewportSize({ width: 375, height: 1000 });
-    await handle("4").scrollIntoViewIfNeeded();
-    const touch = (id, steps) => handle(id).evaluate(async (target, steps) => {
+    await card("4").scrollIntoViewIfNeeded();
+    const touch = (id, steps) => card(id).evaluate(async (target, steps) => {
       const box = target.getBoundingClientRect();
       const send = (type, x, y) => target.dispatchEvent(new PointerEvent(type, {
         bubbles: true, cancelable: true, pointerId: 7, pointerType: "touch",
@@ -638,7 +677,7 @@ async function main() {
     }
 
     // Save sends the draft; the frame keeps its photo and schedule.
-    await page.getByRole("button", { name: "Save order" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await page.getByText("Order saved. The photo on the frame and its schedule stay the same.").waitFor();
     assert.deepEqual(frameCommands.slice(commandsBeforeOrder), [["order", "4,1,5,2,3"]]);
     assert.deepEqual(await gridOrder(), ["4", "1", "5", "2", "3"]);
@@ -652,16 +691,51 @@ async function main() {
     await page.getByRole("button", { name: "Move down: Artwork 4" }).click();
     album.set("6", tinyPng);
     frameOrder.push("6");
-    await page.getByRole("button", { name: "Save order" }).click();
-    await page.locator("#gallery-feedback.error").getByText(/The album changed while you were reordering/).waitFor();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.locator("#gallery-feedback.error").getByText(/The album changed while you were editing/).waitFor();
     assert.equal(await page.locator("#reorder-panel").isVisible(), true);
     assert.deepEqual(frameOrder, ["4", "1", "5", "2", "3", "6"]);
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await refresh();
     assert.deepEqual(await gridOrder(), ["4", "1", "5", "2", "3", "6"]);
 
+    // Pressing × doesn't start a drag; a confirmed removal is final, and Save
+    // waits for the frame to drop the photo before sending the new order.
+    await reorder.click();
+    await page.locator("#reorder-panel").waitFor();
+    await page.getByRole("button", { name: "Move down: Artwork 4" }).click();
+    const removeSix = page.getByRole("button", { name: "Remove Artwork 6", exact: true });
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await removeSix.scrollIntoViewIfNeeded();
+    const sixBox = await removeSix.boundingBox();
+    await page.mouse.move(sixBox.x + sixBox.width / 2, sixBox.y + sixBox.height / 2);
+    await page.mouse.down();
+    assert.equal(await page.locator(".reorder-ghost").count(), 0);
+    await page.mouse.up();
+    await page.locator("#confirm-delete").click();
+    await page.waitForFunction(() => reorderDraft?.length === 5);
+    assert.deepEqual(await order(), ["1", "4", "5", "2", "3"]);
+    assert.equal(album.has("6"), false);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByText("Order saved. The photo on the frame and its schedule stay the same.").waitFor();
+    assert.deepEqual(frameOrder, ["1", "4", "5", "2", "3"]);
+    assert.deepEqual(await gridOrder(), ["1", "4", "5", "2", "3"]);
+
+    // Cancel keeps the order but not a removed photo.
+    await reorder.click();
+    await page.getByRole("button", { name: "Move up: Artwork 3" }).click();
+    await page.getByRole("button", { name: "Remove Artwork 2", exact: true }).click();
+    await page.locator("#confirm-delete").click();
+    await page.waitForFunction(() => reorderDraft?.length === 4);
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.getByText("Order unchanged. Removed photos stay removed.").waitFor();
+    assert.deepEqual(await gridOrder(), ["1", "4", "5", "3"]);
+    assert.equal(frameCommands.filter(([action]) => action === "order").length, 2);
+    await new Promise((resolve) => setTimeout(resolve, 1600));
+    assert.deepEqual(frameOrder, ["1", "4", "5", "3"]);
+
     // The draft spans the normal page boundary, then pagination returns.
-    for (let id = 7; id <= 25; id++) {
+    for (let id = 6; id <= 26; id++) {
       album.set(String(id), tinyPng);
       frameOrder.push(String(id));
     }
@@ -670,10 +744,26 @@ async function main() {
     await reorder.click();
     await page.locator("#reorder-panel").waitFor();
     assert.equal((await order()).length, 25);
-    await page.getByRole("button", { name: "Move up: Artwork 25" }).click();
-    assert.deepEqual((await order()).slice(-2), ["25", "24"]);
+    await page.getByRole("button", { name: "Move up: Artwork 26" }).click();
+    assert.deepEqual((await order()).slice(-2), ["26", "25"]);
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     assert.equal(await page.locator("#collection-pagination").isVisible(), true);
+
+    // A one-photo album can still open Edit, so its last photo can be removed.
+    album.clear();
+    album.set("1", tinyPng);
+    frameOrder = ["1"];
+    await refresh();
+    await reorder.click();
+    await page.locator("#reorder-panel").waitFor();
+    assert.equal(await page.getByRole("button", { name: "Move up: Artwork 1" }).isDisabled(), true);
+    assert.equal(await page.getByRole("button", { name: "Move down: Artwork 1" }).isDisabled(), true);
+    await page.getByRole("button", { name: "Remove Artwork 1", exact: true }).click();
+    await page.locator("#confirm-delete").click();
+    await page.waitForFunction(() => collection.length === 0);
+    assert.equal(await page.locator("#reorder-panel").isVisible(), false);
+    assert.equal(await reorder.isVisible(), false);
+    assert.equal(await page.locator("#collection-empty").isVisible(), true);
     assert.equal(await page.locator("#frame-preview").getAttribute("src"), "/api/album/1");
     assert.equal(await schedule.textContent(), oldSchedule);
     assert.deepEqual(errors, []);

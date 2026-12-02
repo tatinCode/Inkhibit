@@ -89,6 +89,8 @@ const reorderList = document.querySelector("#reorder-list");
 const reorderSave = document.querySelector("#reorder-save");
 const reorderCancel = document.querySelector("#reorder-cancel");
 const reorderActions = reorderPanel.querySelector(".reorder-actions");
+const reorderHelp = document.querySelector("#reorder-help");
+const REORDER_HELP = reorderHelp.textContent;
 const viewNav = document.querySelector(".view-nav");
 
 const context = canvas.getContext("2d");
@@ -140,9 +142,13 @@ let frameIntervalInitialized = false;
 let frameOrder = null;
 // The frame order covers exactly the loaded album.
 let frameOrderSynced = false;
-// IDs being arranged in Reorder mode; null otherwise.
+// IDs being arranged in Edit mode; null otherwise.
 let reorderDraft = null;
 let reorderSaving = false;
+// Whether a photo was removed during the current Edit session.
+let reorderRemoved = false;
+// False when the frame's order is unavailable; Edit then only removes photos.
+let reorderMovable = false;
 let reorderDrag = null;
 let orderCheckVersion = 0;
 const LONG_PRESS_MS = 350;
@@ -158,14 +164,14 @@ function syncEditorControls() {
   addButton.disabled = !ready || !canEditAlbum;
   addButton.textContent = albumAction === "upload" ? "Adding artwork…" : "Add to gallery ＋";
   refreshAlbumButton.disabled = !signedIn || albumAction !== null || reorderDraft !== null;
-  reorderButton.hidden = !signedIn || !albumReady || frameOrder === null
-    || collection.length < 2 || reorderDraft !== null;
+  reorderButton.hidden = !signedIn || !albumReady || collection.length === 0 || reorderDraft !== null;
   reorderButton.disabled = albumAction !== null;
-  reorderSave.disabled = reorderCancel.disabled = reorderSaving;
+  reorderSave.disabled = reorderCancel.disabled = reorderSaving || albumAction !== null;
   logoutButton.disabled = albumAction === "upload" || albumAction === "delete";
   collectionGrid.setAttribute("aria-busy", String(albumAction !== null));
-  for (const button of collectionGrid.querySelectorAll(".delete-artwork")) {
-    button.disabled = !canEditAlbum;
+  reorderList.setAttribute("aria-busy", String(albumAction !== null || reorderSaving));
+  for (const button of reorderList.querySelectorAll(".remove-artwork")) {
+    button.disabled = !canEditAlbum || reorderSaving;
   }
   fitSelect.disabled = !signedIn || loadingImage || !sourceImage;
   ditherSelect.disabled = fitSelect.disabled;
@@ -959,6 +965,8 @@ logoutButton.addEventListener("click", () => {
   endReorderDrag();
   reorderDraft = null;
   reorderSaving = false;
+  reorderRemoved = false;
+  reorderMovable = false;
   frameOrder = null;
   frameOrderSynced = false;
   orderCheckVersion++;
@@ -1074,12 +1082,12 @@ function selectArtwork(id) {
 
 function requestDelete(id) {
   const artwork = collection.find((item) => item.id === id);
-  if (!signedIn || !albumReady || albumAction !== null || !artwork) return;
+  if (!signedIn || !albumReady || albumAction !== null || reorderSaving || reorderDrag || !artwork) return;
 
   // Keep the artwork and confirmation stable while the dialog is open.
   pauseSlideshow();
   pendingDeleteId = id;
-  deleteDescription.textContent = `“${artwork.name}” will be removed from the server album. Your original file will not be changed.`;
+  deleteDescription.textContent = `“${artwork.name}” will be removed from the server album right away. Cancelling Edit will not bring it back. Your original file will not be changed.`;
   deleteDialog.returnValue = "cancel";
   deleteDialog.showModal();
 }
@@ -1232,14 +1240,7 @@ function renderCollection() {
     const selectionLabel = document.createElement("small");
     selectionLabel.className = "selection-label";
 
-    const deleteButton = document.createElement("button");
-    deleteButton.type = "button";
-    deleteButton.className = "delete-artwork";
-    deleteButton.textContent = "Remove";
-    deleteButton.setAttribute("aria-label", `Remove ${artwork.name}`);
-    deleteButton.addEventListener("click", () => requestDelete(artwork.id));
-
-    footer.append(selectionLabel, deleteButton);
+    footer.append(selectionLabel);
     card.append(selectButton, footer);
     collectionGrid.append(card);
   }
@@ -1280,11 +1281,29 @@ deleteDialog.addEventListener("close", async () => {
       selectedArtworkId = collection[Math.min(index, collection.length - 1)]?.id ?? null;
     }
     const restoreFocus = document.activeElement === document.body
-      || collectionGrid.contains(document.activeElement);
+      || collectionGrid.contains(document.activeElement)
+      || reorderList.contains(document.activeElement);
+    // Re-enable the remaining × buttons so one can take focus.
+    albumAction = null;
+    // In Edit mode the removal is already final; drop it from the draft too.
+    let focusTarget = null;
+    const draftIndex = reorderDraft?.indexOf(id) ?? -1;
+    if (draftIndex !== -1) {
+      reorderDraft.splice(draftIndex, 1);
+      reorderItem(id)?.remove();
+      reorderRemoved = true;
+      if (reorderDraft.length === 0) {
+        leaveReorder();
+      } else {
+        updateReorderItems();
+        const next = reorderDraft[Math.min(draftIndex, reorderDraft.length - 1)];
+        focusTarget = reorderItem(next).querySelector(".remove-artwork");
+      }
+    }
     renderCollection();
     setGalleryFeedback(`${artwork.name} removed from the album.`);
     if (restoreFocus) {
-      (collectionGrid.querySelector(".artwork-pick") || document.querySelector("#collection-title"))
+      (focusTarget || collectionGrid.querySelector(".artwork-pick") || document.querySelector("#collection-title"))
         .focus({ preventScroll: true });
     }
   } catch (error) {
@@ -1374,23 +1393,25 @@ slideshowInterval.addEventListener("change", () => {
   updateSlideshowStatus();
 });
 
-// Reorder mode edits a local draft; the frame changes only on Save order.
+// Edit mode arranges a local draft; the frame's order changes only on Save.
+// Removing a photo with × is immediate, as in the dialog's warning.
 reorderButton.addEventListener("click", async () => {
   if (reorderButton.disabled || reorderDraft !== null) return;
   const session = sessionVersion;
   await loadAlbum();
-  if (session !== sessionVersion || !albumReady || reorderDraft !== null) return;
-  if (!frameOrderSynced) {
-    setGalleryFeedback(frameOrder === null
-      ? "Album order is unavailable. Check that the frame is running, then try again."
-      : "The frame is still catching up with album changes. Try again in a moment.", true);
-    return;
-  }
-  if (collection.length < 2) return;
+  if (session !== sessionVersion || !albumReady || reorderDraft !== null || collection.length === 0) return;
   reorderDraft = collection.map((artwork) => artwork.id);
+  reorderRemoved = false;
+  // Without a synced frame order, photos can still be removed but not moved.
+  reorderMovable = frameOrderSynced;
+  reorderHelp.textContent = reorderMovable ? REORDER_HELP : frameOrder === null
+    ? "Album order is unavailable because the frame isn't running. × removes a photo right away."
+    : "The frame is still catching up with album changes, so photos can't be moved yet. × removes a photo right away.";
   renderReorderList();
   renderCollection();
-  setGalleryFeedback("Arrange the photos, then choose Save order.");
+  setGalleryFeedback(reorderMovable
+    ? "Drag photos to arrange them, then choose Save."
+    : "Photos can be removed, but not moved right now.");
   reorderSave.focus({ preventScroll: true });
 });
 
@@ -1400,20 +1421,26 @@ function renderReorderList() {
     const item = document.createElement("li");
     item.className = "collection-item reorder-item";
     item.dataset.artworkId = id;
-
-    const handle = document.createElement("div");
-    handle.className = "reorder-handle";
-    handle.title = `Drag ${artwork.name}`;
-    handle.setAttribute("aria-hidden", "true");
-    handle.addEventListener("pointerdown", startReorderPointer);
-    handle.addEventListener("contextmenu", (event) => event.preventDefault());
-
     const thumbnail = renderThumbnail(artwork, document.createElement("div"));
+    if (reorderMovable) {
+      // The whole card is the drag handle; its buttons keep their own clicks.
+      item.addEventListener("pointerdown", startReorderPointer);
+      item.addEventListener("contextmenu", (event) => event.preventDefault());
+      thumbnail.title = `Drag ${artwork.name}`;
+    }
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "remove-artwork";
+    remove.textContent = "×";
+    remove.title = `Remove ${artwork.name}`;
+    remove.setAttribute("aria-label", `Remove ${artwork.name}`);
+    remove.addEventListener("click", () => requestDelete(id));
+
     const footer = document.createElement("div");
     footer.className = "collection-item-footer";
     const position = document.createElement("small");
     position.className = "reorder-position";
-    footer.append(position, handle);
+    footer.append(position);
 
     const moves = document.createElement("div");
     moves.className = "reorder-moves";
@@ -1427,17 +1454,21 @@ function renderReorderList() {
       moves.append(button);
     }
 
-    item.append(thumbnail, footer, moves);
+    item.append(thumbnail, remove, footer);
+    if (reorderMovable) item.append(moves);
     return item;
   });
+  reorderList.classList.toggle("remove-only", !reorderMovable);
   reorderList.replaceChildren(...items);
   updateReorderItems();
+  syncEditorControls();
 }
 
 function updateReorderItems() {
   const items = reorderList.querySelectorAll(".reorder-item");
   items.forEach((item, index) => {
     item.querySelector(".reorder-position").textContent = `Position ${index + 1} of ${items.length}`;
+    if (!reorderMovable) return;
     item.querySelector(".move-up").disabled = reorderSaving || index === 0;
     item.querySelector(".move-down").disabled = reorderSaving || index === items.length - 1;
   });
@@ -1475,11 +1506,10 @@ function moveWithButton(id, direction) {
 }
 
 function startReorderPointer(event) {
-  if (reorderSaving || reorderDrag || reorderDraft === null || !event.isPrimary || event.button !== 0) return;
-  const handle = event.currentTarget;
-  const item = handle.closest(".reorder-item");
+  if (reorderSaving || reorderDrag || reorderDraft === null || albumAction !== null
+    || !event.isPrimary || event.button !== 0 || event.target.closest("button")) return;
+  const item = event.currentTarget;
   reorderDrag = {
-    handle,
     item,
     id: item.dataset.artworkId,
     pointerId: event.pointerId,
@@ -1494,7 +1524,7 @@ function startReorderPointer(event) {
     marker: null,
   };
   try {
-    handle.setPointerCapture(event.pointerId);
+    item.setPointerCapture(event.pointerId);
   } catch {
     // Document listeners still track the pointer without capture.
   }
@@ -1516,7 +1546,7 @@ function activateReorderDrag() {
   const box = drag.item.getBoundingClientRect();
   drag.offsetX = drag.startX - box.left;
   drag.offsetY = drag.startY - box.top;
-  // Copy the whole card so the grabbed handle stays under the pointer.
+  // Copy the whole card so the grabbed spot stays under the pointer.
   drag.ghost = drag.item.cloneNode(true);
   drag.ghost.className = "collection-item reorder-ghost";
   drag.ghost.removeAttribute("data-artwork-id");
@@ -1610,7 +1640,7 @@ function endReorderDrag() {
   drag.marker?.removeAttribute("data-drop-side");
   drag.item.classList.remove("dragging");
   reorderList.classList.remove("is-dragging");
-  if (drag.handle.hasPointerCapture(drag.pointerId)) drag.handle.releasePointerCapture(drag.pointerId);
+  if (drag.item.hasPointerCapture(drag.pointerId)) drag.item.releasePointerCapture(drag.pointerId);
   return drag;
 }
 
@@ -1655,27 +1685,41 @@ document.addEventListener("touchmove", (event) => {
 function leaveReorder() {
   endReorderDrag();
   reorderDraft = null;
+  reorderRemoved = false;
   reorderList.replaceChildren();
   renderCollection();
 }
 
 reorderCancel.addEventListener("click", () => {
-  if (reorderSaving || reorderDraft === null) return;
+  if (reorderSaving || reorderDraft === null || albumAction !== null) return;
+  const removed = reorderRemoved;
   leaveReorder();
-  setGalleryFeedback("Order unchanged.");
+  setGalleryFeedback(removed ? "Order unchanged. Removed photos stay removed." : "Order unchanged.");
   reorderButton.focus({ preventScroll: true });
 });
 
 reorderSave.addEventListener("click", async () => {
-  if (reorderSaving || reorderDraft === null) return;
+  if (reorderSaving || reorderDraft === null || albumAction !== null) return;
   endReorderDrag();
   const session = sessionVersion;
   const ids = reorderDraft.slice();
+  // Removals are already saved, so an unmoved draft needs no request.
+  const current = collection.map((artwork) => artwork.id);
+  if (ids.length < 2 || (ids.length === current.length && ids.every((id, index) => id === current[index]))) {
+    leaveReorder();
+    setGalleryFeedback("Saved. The order is unchanged.");
+    reorderButton.focus({ preventScroll: true });
+    return;
+  }
+  const removed = reorderRemoved;
   reorderSaving = true;
   updateReorderItems();
   syncEditorControls();
   setGalleryFeedback("Saving order…");
   try {
+    // The frame must drop removed photos before it accepts the new order.
+    if (removed) await waitForFrameAlbum(ids, session);
+    if (session !== sessionVersion) return;
     const response = await albumRequest(`${FRAME_URL}/order`, {
       method: "POST",
       headers: { "X-Inkhibit-Frame": "1", "Content-Type": "text/plain" },
@@ -1683,7 +1727,7 @@ reorderSave.addEventListener("click", async () => {
     });
     if (session !== sessionVersion) return;
     if (response.status === 409) {
-      throw new Error("The album changed while you were reordering. Cancel, then reorder again.");
+      throw new Error("The album changed while you were editing. Cancel, then edit again.");
     }
     if (response.status !== 202) {
       throw new Error(`Could not save the order. The server returned HTTP ${response.status}.`);
@@ -1709,6 +1753,23 @@ reorderSave.addEventListener("click", async () => {
     }
   }
 });
+
+// Waits up to a minute for the frame's order to hold exactly these photos.
+async function waitForFrameAlbum(ids, session) {
+  const wanted = new Set(ids);
+  const deadline = Date.now() + 60 * 1000;
+  while (Date.now() < deadline && session === sessionVersion) {
+    try {
+      const response = await albumRequest(`${FRAME_URL}/order`);
+      const data = response.ok ? await response.json() : null;
+      const images = Array.isArray(data?.images) ? data.images : [];
+      if (images.length === wanted.size && images.every((id) => wanted.has(id))) return;
+    } catch {
+      // Keep waiting; the save reports a failure if the frame stays behind.
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 1000));
+  }
+}
 
 // The frame applies a saved order after any pending update. If an upload or
 // deletion raced it, the frame drops the request; tell the user.

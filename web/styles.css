@@ -900,10 +900,11 @@ body.locked > footer {
   font-size: 20px;
 }
 
+/* Equal columns keep Edit as wide as Refresh album. */
 .collection-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
   gap: 8px;
 }
 
@@ -943,6 +944,10 @@ body.locked > footer {
 
 .reorder-item {
   position: relative;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .reorder-item.dragging {
@@ -966,37 +971,62 @@ body.locked > footer {
   will-change: transform;
 }
 
-.reorder-handle {
-  display: grid;
-  place-items: center;
-  align-self: stretch;
-  flex: 0 0 44px;
-  min-height: 44px;
-  border-radius: 5px;
-  color: var(--muted);
-  cursor: grab;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-touch-callout: none;
+.reorder-grid.is-dragging,
+.reorder-grid.is-dragging .reorder-item {
+  cursor: grabbing;
 }
 
-.reorder-handle::before {
-  content: "⠿";
-  font-size: 22px;
+.reorder-grid.remove-only .reorder-item {
+  cursor: default;
+}
+
+.reorder-item .button,
+.remove-artwork {
+  cursor: pointer;
+}
+
+/* A 44px target around a smaller visible circle in the photo's corner. */
+.remove-artwork {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 0;
+}
+
+.remove-artwork::before {
+  content: "×";
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid rgb(255 255 255 / 70%);
+  border-radius: 50%;
+  color: #fff;
+  background: rgb(156 60 49 / 92%);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 30%);
+  font-size: 18px;
+  font-weight: 700;
   line-height: 1;
 }
 
-.reorder-handle:hover,
-.reorder-item.dragging .reorder-handle {
-  color: var(--accent);
-  background: #e8eddf;
+.remove-artwork:hover::before {
+  background: #7d2f26;
 }
 
-.reorder-grid.is-dragging,
-.reorder-grid.is-dragging .reorder-handle {
-  cursor: grabbing;
-  user-select: none;
-  -webkit-user-select: none;
+.remove-artwork:disabled {
+  cursor: default;
+}
+
+.remove-artwork:disabled::before {
+  opacity: 0.45;
 }
 
 .reorder-moves {
@@ -1087,19 +1117,6 @@ body.locked > footer {
 .collection-item-footer small {
   color: var(--muted);
   font-size: 10px;
-}
-
-.delete-artwork {
-  min-height: 32px;
-  padding: 6px;
-  border: 0;
-  color: #9c3c31;
-  background: transparent;
-  font-size: 11px;
-}
-
-.delete-artwork:hover {
-  text-decoration: underline;
 }
 
 .collection-list-empty {

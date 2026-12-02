@@ -30,8 +30,9 @@ the collection without clearing the editor.
 4. Click **Add to gallery** to upload the processed PNG, or **Save preview** to
    download it. Use **Refresh album** to reload after changes from another tab.
 5. Add a second artwork to enable the browser slideshow (3, 5, or 10 minutes).
-6. Select thumbnails to change the browser preview. Use **Remove** to delete
-   an image from the server album; Escape cancels the confirmation dialog.
+6. Select thumbnails to change the browser preview. Choose **Edit**, then the
+   **×** on a photo to delete it from the server album; Escape cancels the
+   confirmation dialog. A confirmed removal is immediate.
 7. On a Pi hardware build, use **Frame** for the last displayed artwork, panel status,
    **Next**, **Previous**, and the saved rotation interval. The minimum and
    default for new albums are three minutes. The panel cooldown still applies.
@@ -67,12 +68,13 @@ mode on the Pi; **Reshuffle upcoming** only mixes the photos still in the
 current queue. Neither changes the photo shown, the interval, or cooldown.
 The browser preview slideshow is unaffected.
 
-**Reorder** in the Gallery shows all photos in the same thumbnail grid, so
-you can move photos across page boundaries. Drag a photo by its handle
+**Edit** in the Gallery shows all photos in the same thumbnail grid, so
+you can move photos across page boundaries. Drag a photo by holding it
 (press and hold first on touch screens) or use **Move up** and **Move down**.
-Edits stay in the browser until **Save order**. Pagination returns after
-saving or cancelling. Reordering is available only when the server runs the
-frame.
+The order stays in the browser until **Save**; removals with **×** apply right
+away, even if you then choose **Cancel**. Pagination returns after saving or
+cancelling. Moving photos is available only when the server runs the frame;
+without it, Edit only removes photos.
 
 Authentication is planned.
 

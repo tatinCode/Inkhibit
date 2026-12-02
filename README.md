@@ -420,16 +420,18 @@ queue survive a restart. Neither control changes display history, triggers a
 refresh, or resets the automatic countdown or hardware cooldown. If a frame
 update is pending, the queue change waits until that update ends.
 
-**Reorder** in the Gallery sets the album order. Drag a photo by its handle;
-on a touch screen, press and hold the handle first. **Move up** and **Move
-down** work with a keyboard. Nothing changes until **Save order**. With
+**Edit** in the Gallery sets the album order. Drag a photo by holding it;
+on a touch screen, press and hold the photo first. **Move up** and **Move
+down** work with a keyboard. The order changes only on **Save**. The **×** in
+a photo's corner removes it from the album as soon as you confirm; **Cancel**
+does not bring it back. With
 shuffle off, the photos still upcoming in this cycle follow the new order and
 photos already shown are not replayed; later cycles use the full order. With
 shuffle on, the shuffled queue is kept and the order applies once shuffle is
 turned off. Saving never refreshes the panel, changes history, or resets
 either countdown, and the order survives a restart. If a photo is uploaded or
-removed while you reorder, the save is refused so you can start again from
-the latest album.
+removed elsewhere while you edit, the save is refused so you can start again
+from the latest album.
 
 The hardware build exposes `GET /api/frame` and
 `POST /api/frame/{next,previous,interval,shuffle,reshuffle,cancel}` when album mode is enabled,
