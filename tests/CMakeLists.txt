@@ -384,7 +384,7 @@ set_target_properties(inkhibit_server_under_test PROPERTIES CXX_EXTENSIONS OFF)
 # Exercise the real HTTP configuration and the server CLI on free loopback
 # ports. No display hardware is involved.
 add_executable(inkhibit_server_tests server_tests.cpp)
-target_link_libraries(inkhibit_server_tests PRIVATE inkhibit_server)
+target_link_libraries(inkhibit_server_tests PRIVATE inkhibit_server PkgConfig::SODIUM)
 target_compile_features(inkhibit_server_tests PRIVATE cxx_std_17)
 set_target_properties(inkhibit_server_tests PROPERTIES CXX_EXTENSIONS OFF)
 add_dependencies(inkhibit_server_tests inkhibit_server_under_test)
@@ -402,7 +402,7 @@ set(server_cases
     invalid_root duplicate_port rebind
     cli_help cli_usage cli_invalid_root cli_port_in_use cli_signals
     cli_default_bind
-    frame_without_display
+    frame_without_display admin_auth
     album_disabled album_lifecycle album_invalid_uploads album_content_type
     album_read_image album_read_ids album_read_error
     album_payload_limit album_host album_allowed_hosts album_delete_ids album_private_root

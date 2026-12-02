@@ -29,9 +29,34 @@ async function main() {
   let frameOrder = null;
   const currentOrder = () => frameOrder ?? [...album.keys()];
   const frameCommands = [];
+  let session = null;
+  let loginCount = 0;
   const server = http.createServer((request, response) => {
     const json = (status, data) =>
       response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(data));
+    const authenticated = session !== null && request.headers.cookie === `test-session=${session}`;
+    if (request.url === "/api/auth") return json(200, { available: true, signedIn: authenticated });
+    if (request.url.startsWith("/api/auth/") && request.method === "POST") {
+      assert.equal(request.headers["x-inkhibit-admin"], "1");
+      if (request.url.endsWith("/logout")) {
+        session = null;
+        return response.writeHead(204, { "Set-Cookie": "test-session=; Path=/; Max-Age=0" }).end();
+      }
+      let body = "";
+      request.setEncoding("utf8");
+      request.on("data", (chunk) => { body += chunk; });
+      request.on("end", () => {
+        if (body.slice(2) !== "test-password") return response.writeHead(401).end();
+        session = String(++loginCount);
+        const age = body.startsWith("1\n") ? "; Max-Age=2592000" : "";
+        response.writeHead(204, { "Set-Cookie": `test-session=${session}; Path=/; HttpOnly${age}` }).end();
+      });
+      return;
+    }
+    if (request.url.startsWith("/api/") && ["POST", "DELETE"].includes(request.method)) {
+      if (!authenticated) return response.writeHead(401).end();
+      assert.equal(request.headers["x-inkhibit-admin"], "1");
+    }
     if (request.url === "/api/frame") {
       return frame ? json(200, frame) : response.writeHead(404).end();
     }
@@ -167,11 +192,24 @@ async function main() {
       await page.locator("#refresh-album").click();
       await page.waitForFunction(() => !document.querySelector("#refresh-album").disabled);
     }
+    async function signIn({ remember = false } = {}) {
+      await page.locator("#sign-in").click();
+      await page.locator("#login-password").fill("test-password");
+      if (remember) await page.locator("#remember-me").check();
+      await page.locator("#login-submit").click();
+      await page.locator("#logout").waitFor();
+    }
+    async function signOut() {
+      await page.locator("#logout").click();
+      await page.locator("#sign-in").waitFor();
+    }
     failList = true;
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
-    await page.locator("#login-password").fill("demo-only");
-    await page.getByRole("button", { name: "Enter your gallery" }).click();
     await page.getByText("Frame controls are unavailable on this server.").waitFor();
+    assert.equal(await page.locator("#frame").isVisible(), true);
+    assert.equal(await page.locator("#login-screen").isVisible(), false);
+    assert.equal(await page.locator("#frame-next").isVisible(), false);
+    assert.equal(await nav.getByRole("link", { name: "Add photo" }).count(), 0);
     await openView("Gallery", "gallery");
     await page.locator("#gallery-feedback.error").waitFor();
     assert.match(await page.locator("#gallery-feedback").innerText(), /--album-root/);
@@ -222,6 +260,23 @@ async function main() {
       if (enter) await page.locator("#page-jump").press("Enter");
       else await page.locator("#page-jump-form button").click();
     }
+
+    await seed(2);
+    await page.locator(".artwork-pick").last().click();
+    assert.equal(await page.locator("#collection-current-name").innerText(), "Artwork 2");
+    assert.equal(await page.locator("#reorder-album").isVisible(), false);
+    await page.locator("#sign-in").click();
+    await page.locator("#login-password").fill("wrong");
+    await page.locator("#login-submit").click();
+    await page.getByText("Incorrect password.").waitFor();
+    await page.locator("#login-cancel").click();
+    await signIn({ remember: true });
+    assert.equal(await page.locator("#gallery").isVisible(), true);
+    const [cookie] = await page.context().cookies();
+    assert(cookie.expires > Date.now() / 1000 + 29 * 86400);
+    await page.reload();
+    await page.locator("#logout").waitFor();
+    assert.equal(loginCount, 1);
 
     for (const count of [0, 1, 23, 24, 25, 48, 49]) {
       await seed(count);
@@ -422,21 +477,18 @@ async function main() {
       }
     }
 
-    await page.locator("#logout").click();
-    assert.equal(await page.locator("main").isVisible(), false);
-    await page.locator("#login-password").fill("demo-again");
-    await page.getByRole("button", { name: "Enter your gallery" }).click();
-    await page.locator("#collection-pagination").waitFor();
-    await assertPage(1, 101, 2401, 24);
+    await signOut();
+    assert.equal(await page.locator("#gallery").isVisible(), true);
+    assert.equal(await page.locator("#reorder-album").isVisible(), false);
+    await signIn();
+    await assertPage(51, 101, 2401, 24);
     album.clear();
     album.set("9007199254740993", tinyPng);
     await refresh();
     assert.equal(await page.locator(".collection-item.selected").getAttribute("data-artwork-id"), "9007199254740993");
     assert.equal(await page.locator("#collection-preview").getAttribute("src"), "/api/album/9007199254740993");
     await page.reload();
-    assert.equal(await page.locator("#login-screen").isVisible(), true);
-    await page.locator("#login-password").fill("demo-only");
-    await page.getByRole("button", { name: "Enter your gallery" }).click();
+    assert.equal(await page.locator("#login-screen").isVisible(), false);
     await page.locator(".collection-item.selected").waitFor();
     assert.equal(await page.locator(".collection-item.selected").getAttribute("data-artwork-id"), "9007199254740993");
 
@@ -445,15 +497,17 @@ async function main() {
       shuffle: false, shufflePending: false, canReshuffle: false };
     album.set("1", tinyPng);
     album.set("2", tinyPng);
-    await page.locator("#logout").click();
-    await page.locator("#login-password").fill("demo-frame");
-    await page.getByRole("button", { name: "Enter your gallery" }).click();
+    await signOut();
     await openView("Frame", "frame");
+    await page.getByText("On the frame: Artwork 1.", { exact: true }).waitFor();
+    assert.equal(await page.locator("#frame-next").isVisible(), false);
+    await signIn();
     await page.getByText("On the frame: Artwork 1.", { exact: true }).waitFor();
     await page.getByText(/Automatic rotation is paused/).waitFor();
     await page.locator("#frame-preview").waitFor();
     assert.equal(await page.locator("#frame-preview").getAttribute("src"), "/api/album/1");
     await openView("Gallery", "gallery");
+    await refresh();
     await page.locator('[data-artwork-id="2"] .artwork-pick').click();
     assert.equal(await page.locator("#collection-preview").getAttribute("src"), "/api/album/2");
     await openView("Frame", "frame");
@@ -766,6 +820,14 @@ async function main() {
     assert.equal(await page.locator("#collection-empty").isVisible(), true);
     assert.equal(await page.locator("#frame-preview").getAttribute("src"), "/api/album/1");
     assert.equal(await schedule.textContent(), oldSchedule);
+    // The next protected action handles a session revoked since the last poll.
+    await openView("Frame", "frame");
+    await page.waitForFunction(() => !document.querySelector("#frame-next").disabled);
+    session = null;
+    await page.locator("#frame-next").click();
+    await page.getByText("Your session expired. Sign in to make changes.").waitFor();
+    assert.equal(await page.locator("#frame").isVisible(), true);
+    assert.equal(await page.locator("#frame-next").isVisible(), false);
     assert.deepEqual(errors, []);
     assert(methods.includes("POST") && methods.includes("DELETE"));
     console.log("PASS: album flows, frame controls, reordering, large IDs, pagination, slideshow, mobile layouts, and reload.");

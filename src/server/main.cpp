@@ -1,4 +1,5 @@
 #include "inkhibit/server/server.hpp"
+#include "inkhibit/server/auth.hpp"
 
 #include "inkhibit/album/store.hpp"
 #include "inkhibit/album/image.hpp"
@@ -81,16 +82,21 @@ namespace{
         int port = 8080;
         std::string web_root = "web";
         std::optional<std::string> album_root;
+        std::string auth_dir;
+        std::string auth_origin;
     };
 
     void print_usage() {
         std::cout
             << "Usage: inkhibit-server "
-            << "[--bind ADDRESS] [--port PORT] [--web-root DIR] [--album-root DIR]\n\n"
+            << "[--bind ADDRESS] [--port PORT] [--web-root DIR] [--album-root DIR]\n"
+            << "                [--auth-dir DIR --auth-origin https://HOST]\n"
+            << "       inkhibit-server --set-password DIR\n\n"
             << "Serves the Inkhibit gallery and API over HTTP.\n"
             << "Defaults: --bind 0.0.0.0 --port 8080 --web-root web\n"
             << "Use --bind 127.0.0.1 to accept connections from this machine only.\n"
-            << "--album-root DIR enables the unauthenticated album API.\n"
+            << "--album-root DIR enables the album API (read-only for guests).\n"
+            << "Admin sign-in requires a loopback bind and an HTTPS reverse proxy.\n"
             << "Press Ctrl+C to stop the server.\n";
     }
 
@@ -146,12 +152,19 @@ namespace{
                 }
                 options.album_root = value;
             }
+            else if (name == "--auth-dir" && !value.empty()) {
+                options.auth_dir = value;
+            }
+            else if (name == "--auth-origin" && !value.empty()) {
+                options.auth_origin = value;
+            }
             else {
                 return false;
             }
         }   //end of for loop
 
-        return true;
+        return options.auth_dir.empty() == options.auth_origin.empty()
+            && (options.auth_dir.empty() || options.bind == "127.0.0.1");
 
     }   //end of parse_options
 
@@ -203,6 +216,16 @@ int main(int argc, char** argv) {
         print_usage();
         return 0;
     }
+    if (argc == 3 && std::string(argv[1]) == "--set-password") {
+        try {
+            inkhibit::AdminAuth::set_password(argv[2]);
+            std::cout << "Admin password saved. Restart the service to apply it.\n";
+            return 0;
+        } catch (const std::exception& error) {
+            std::cerr << "inkhibit-server: " << error.what() << '\n';
+            return 1;
+        }
+    }
 
     Options options;
     if (!parse_options(argc, argv, options)) {
@@ -225,9 +248,33 @@ int main(int argc, char** argv) {
     try {
         std::optional<inkhibit::album::AlbumStore> album;
         std::unique_ptr<inkhibit::album::RotationWorker> rotation;
+        std::optional<inkhibit::AdminAuth> auth;
         httplib::Server server;
 
         inkhibit::configure_server(server, options.web_root);
+
+        if (!options.auth_dir.empty()) {
+            namespace fs = std::filesystem;
+            const auto web_root = fs::canonical(options.web_root);
+            for (auto path = fs::weakly_canonical(fs::absolute(options.auth_dir));;
+                    path = path.parent_path()) {
+                if (path == web_root) throw std::runtime_error("Auth directory must be outside the web root");
+                if (path == path.root_path()) break;
+            }
+            auth.emplace(options.auth_dir, options.auth_origin);
+            auth->add_routes(server);
+        } else {
+            server.Get("/api/auth", [](const auto&, auto& response) {
+                response.set_header("Cache-Control", "no-store");
+                response.set_content("{\"available\":false,\"signedIn\":false}\n", "application/json");
+            });
+        }
+
+        const auto require_admin = [&auth](const auto& request, auto& response) {
+            if (auth) return auth->authorize(request, response);
+            response.status = 401;
+            return false;
+        };
 
         if (options.album_root) {
             namespace fs = std::filesystem;
@@ -267,6 +314,7 @@ int main(int argc, char** argv) {
 
             //const auto host = "127.0.0.1:" + std::to_string(options.port);
             std::vector<std::string> allowed_hosts;
+            if (auth) allowed_hosts.push_back(auth->authority());
             for (const auto& url : reachable_urls(options.port)) {
                 // Remove "http://" and the final slash.
                 const auto authority = url.substr(7, url.size() - 8);
@@ -371,7 +419,7 @@ int main(int argc, char** argv) {
                     });
 
             server.Post(R"(/api/frame/(next|previous|interval|shuffle|reshuffle|cancel))",
-                    [&rotation, valid_album_host](const httplib::Request& request,
+                    [&rotation, valid_album_host, require_admin](const httplib::Request& request,
                         httplib::Response& response) {
                     // A cross-origin browser cannot send the custom header
                     // without a CORS preflight, which this server does not allow.
@@ -381,6 +429,7 @@ int main(int argc, char** argv) {
                         response.status = 403;
                         return;
                     }
+                    if (!require_admin(request, response)) return;
                     if (!rotation) {
                         response.status = 404;
                         return;
@@ -452,7 +501,7 @@ int main(int argc, char** argv) {
                     });
 
             server.Post("/api/frame/order",
-                    [&rotation, valid_album_host](const httplib::Request& request,
+                    [&rotation, valid_album_host, require_admin](const httplib::Request& request,
                         httplib::Response& response) {
                     if (!valid_album_host(request)
                             || request.get_header_value_count("X-Inkhibit-Frame") != 1
@@ -460,6 +509,7 @@ int main(int argc, char** argv) {
                         response.status = 403;
                         return;
                     }
+                    if (!require_admin(request, response)) return;
                     if (!rotation) {
                         response.status = 404;
                         return;
@@ -514,12 +564,13 @@ int main(int argc, char** argv) {
             server.set_payload_max_length(inkhibit::album::max_png_bytes);
 
             server.Post("/api/album",
-                    [&store = *album, valid_album_host, &rotation](const httplib::Request& request,
+                    [&store = *album, valid_album_host, &rotation, require_admin](const httplib::Request& request,
                         httplib::Response& response) {
                     if (!valid_album_host(request)) {
                         response.status = 403;
                         return;
                     }
+                    if (!require_admin(request, response)) return;
                     if (request.get_header_value_count("Content-Type") != 1
                             || request.get_header_value("Content-Type") != "image/png") {
                         response.status = 415;
@@ -592,12 +643,13 @@ int main(int argc, char** argv) {
                     });
 
             server.Delete(R"(/api/album/([^/]+))",
-                    [&store = *album, valid_album_host, &rotation](const httplib::Request& request,
+                    [&store = *album, valid_album_host, &rotation, require_admin](const httplib::Request& request,
                         httplib::Response& response) {
                     if (!valid_album_host(request)) {
                         response.status = 403;
                         return;
                     }
+                    if (!require_admin(request, response)) return;
                     const auto text = request.matches[1].str();
                     const char* end = text.data() + text.size();
                     inkhibit::album::ImageId id = 0;

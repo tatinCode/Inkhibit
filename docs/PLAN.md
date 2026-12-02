@@ -80,7 +80,7 @@ an image, refreshes the panel once, and puts it to sleep. Phase 1 is complete.
 | 2. Persistent album storage and add/list/remove API (`web-album`) | Implemented; storage and HTTP tests pass on PC and Pi. |
 | 3. Timed album rotation (`timed-rotation`) | Implemented; tests pass on PC and Pi. Upload-to-panel and single-image restart verified on the panel; a two-image timed advance is deferred until browser integration. |
 | 4. Browser gallery connected to the album API | Implemented: list, preview, upload, delete, error reporting, and LAN-hostname support. Two-image timed advance on the Pi still needs validation. |
-| 5. Rotation controls, status, authentication, systemd service | Frame controls, shuffle, manual reordering, and a Pi systemd installer implemented. Authentication is outstanding. |
+| 5. Rotation controls, status, authentication, systemd service | Frame controls, shuffle, manual reordering, a Pi systemd installer, and local admin sign-in implemented. Pi HTTPS and phone sign-in need validation. |
 
 The main workflow is an album stored on the Pi that rotates without a browser
 remaining open, not a one-off `POST /api/display` action. An optional "Show now"
@@ -96,8 +96,8 @@ Step 1 decisions:
   a restart can reuse the port immediately, but a second server cannot listen
   on the same port.
 - The server binds to `0.0.0.0:8080` by default and prints the mDNS hostname,
-  each IPv4 address, and `127.0.0.1`. It has no authentication yet;
-  `--bind 127.0.0.1` restricts it to the local machine.
+  each IPv4 address, and `127.0.0.1`. Guest access is read-only. Admin sign-in
+  requires `--bind 127.0.0.1` behind a same-machine HTTPS reverse proxy.
 - SIGINT and SIGTERM are blocked in every thread and received by one waiter
   thread with `sigtimedwait`, which stops the server cleanly.
 
@@ -121,7 +121,7 @@ Album decisions:
   the processed PNG and updates the gallery after confirmed writes. Selection
   and the browser slideshow never control the physical panel.
 - Do not add an `api/` directory under `web/`: static files are checked before
-  API routes. Quotas and authentication are not implemented yet.
+  API routes. Album quotas are not implemented.
 
 Rotation decisions:
 
@@ -260,12 +260,14 @@ Rotation decisions:
 
 Verify a two-image timed advance on the Pi after uploading from the browser.
 
-Verify on the Pi that a saved order survives a restart and that the next
-scheduled change follows it, without forcing extra refreshes.
-The remaining work is authentication.
-User-initiated web updates are a later step,
-after signed Pi releases and administrator authentication. No unauthenticated
-public deployment is intended.
+The Pi smoke test for manual reordering passed: with shuffle off, the saved
+order survived a restart and the next scheduled change followed it.
+
+Validate HTTPS on the Pi and sign in from a phone. Check that the Frame opens
+for guests, admin controls appear after signing in, and **Remember me** lasts
+through a service restart. No forced panel refresh is needed. User-initiated
+web updates are a later step, after signed Pi releases. No public deployment
+is intended.
 
 ## Phase 1 milestones
 

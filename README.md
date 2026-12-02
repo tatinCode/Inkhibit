@@ -50,7 +50,8 @@ The tests compile the actual adapter, panel driver, and C++ wrapper against fake
 lgpio functions and simulated monotonic/boot clocks. They require no lgpio
 installation, root permissions, connected display, or real sleeps. Each CTest
 case runs in its own process; lock and cooldown tests also launch independent
-child processes with temporary state directories.
+child processes with temporary state directories. The server build needs
+`pkg-config` and the libsodium development headers (`libsodium-dev` on Debian).
 
 Coverage includes:
 
@@ -94,11 +95,11 @@ the physical smoke test below is a separate manual operation.
 
 ### Prepare the Pi
 
-Install the build tools and lgpio development package:
+Install the build tools, libsodium, and the lgpio development package:
 
 ```sh
 sudo apt update
-sudo apt install build-essential cmake liblgpio-dev
+sudo apt install build-essential cmake pkg-config libsodium-dev liblgpio-dev
 ```
 
 Enable SPI through `sudo raspi-config` under **Interface Options**, reboot if
@@ -236,8 +237,9 @@ Options:
 | `--web-root DIR` | `web` | Directory to serve. Relative paths are resolved from the current directory. |
 | `--album-root DIR` | Disabled | Enable the persistent album API using this directory, which must be outside the web root. On hardware builds, also rotates the album on the panel. |
 
-**The server is reachable by every device on your network and has no login
-yet.** Run it only on a network you trust, or use `--bind 127.0.0.1` to accept
+**The server is reachable by every device on your network and is read-only
+unless [admin sign-in](#enable-admin-sign-in) is configured.** Run it only on a
+network you trust, or use `--bind 127.0.0.1` to accept
 connections from the Pi itself only. Files are served only from inside the web
 root: `..` paths and symlinks that point outside it are refused. A second
 server cannot start on a port that is already in use.
@@ -259,8 +261,8 @@ sudo systemctl enable --now inkhibit
 sudo journalctl -u inkhibit -n 40 --no-pager
 ```
 
-The service runs as the non-root `inkhibit` account and serves the gallery
-on port 8080. **Enable it only on a trusted LAN; there is no authentication.**
+The service runs as the non-root `inkhibit` account and serves the read-only
+gallery on port 8080 by default. **Enable it only on a trusted LAN.**
 Open `http://<pi-hostname>.local:8080/` or an address listed in the journal.
 If the Pi's address changes after startup, restart the service so it picks up
 the new address for the album API.
@@ -278,7 +280,7 @@ To install a new local build, build it first, then run
 cooldown wait and gives an active refresh up to five minutes to finish.
 
 On the Pi, verify that rebooting brings back the gallery and saved interval.
-Then queue **Next** during a hardware cooldown and stop the service. The
+After configuring admin sign-in, queue **Next** during a hardware cooldown and stop the service. The
 panel should stay unchanged. Use `journalctl -u inkhibit` to check for device
 permission or shutdown errors.
 
@@ -292,6 +294,60 @@ This stops the service, disables it at boot, and removes `/opt/inkhibit`.
 It keeps `/var/lib/inkhibit`, the `inkhibit` service account, and the source
 checkout, so a later reinstall can reuse your album, settings, and cooldown
 state.
+
+### Enable admin sign-in
+
+Everyone on the trusted LAN can see the Frame and browse the Gallery without
+signing in. One local admin password unlocks uploads, removals, reordering, and
+frame controls. Guests do not need an account.
+
+1. Set or change the admin password at a terminal as the service account:
+
+   ```sh
+   sudo -u inkhibit /opt/inkhibit/current/inkhibit-server --set-password /var/lib/inkhibit/auth
+   ```
+
+   The command prompts for a password of at least 12 characters and saves an
+   Argon2id hash. Keep this directory private and outside the web root.
+   Changing the password revokes all previous logins after the service restarts.
+
+2. Use `sudo systemctl edit inkhibit` to bind the backend to loopback and set
+   the exact HTTPS address you will open in the browser:
+
+   ```ini
+   [Service]
+   ExecStart=
+   ExecStart=/opt/inkhibit/current/inkhibit-server --bind 127.0.0.1 --web-root /opt/inkhibit/current/web --album-root /var/lib/inkhibit/album --auth-dir /var/lib/inkhibit/auth --auth-origin https://bippy.local
+   ```
+
+3. Configure an HTTPS reverse proxy **on the same Pi**. For example, in the
+   Caddyfile (replace `bippy.local` in both configurations if needed):
+
+   ```caddyfile
+   https://bippy.local {
+       tls internal
+       reverse_proxy 127.0.0.1:8080 {
+           header_up X-Forwarded-Proto https
+       }
+   }
+   ```
+
+   Only set that upstream header on the HTTPS listener; let HTTP redirect to
+   HTTPS. Preserve the browser's `Host` and `Origin` headers. Trust the proxy's
+   local CA certificate on each device from which you plan to browse the HTTPS
+   site, including your phone. Don't bypass certificate warnings or expose the
+   proxy or backend to the internet.
+
+4. Reload the proxy, then `sudo systemctl restart inkhibit`. Open
+   `https://bippy.local` and choose **Sign in** in the header. **Remember me**
+   keeps the browser signed in for 30 days, including after a service restart.
+   Without it, the session ends when the browser discards its session cookies,
+   when the service restarts, or after 24 hours, whichever comes first.
+   **Sign out** revokes the current session without closing the gallery.
+
+For a local hardware-free build, use the same flags with a private directory
+owned by the user running the server, and point a local HTTPS proxy at its
+loopback port. The plain HTTP address is read-only.
 
 ### Persistent album API
 
@@ -313,8 +369,9 @@ rejects the web root itself and album directories beneath it, including through
 symlinks. Do not place a static `api/` directory inside the web root, because
 static GET files are checked before API handlers.
 
-**There is no authentication, album quota, or rate limiting yet.** The bind
-address is not restricted when `--album-root` is supplied; use
+**Guest access is read-only.** All writes require an admin session over the
+configured HTTPS origin. There is no album quota. The bind address is not
+restricted when only `--album-root` is supplied; use
 `--bind 127.0.0.1` for local testing and do not expose this API to the internet.
 Open an address printed by the server, such as `http://bippy.local:8080/`,
 the Pi's IPv4 address, or `127.0.0.1` when browsing on the same machine.
@@ -322,6 +379,8 @@ Album routes check the Host header against the hostname and IPv4 addresses
 discovered at startup, with the configured port. `localhost` is not an alias
 for `127.0.0.1` here. Restart the server if its addresses change. The Host
 check is not authentication: a network client can set the header itself.
+Admin writes also require `X-Inkhibit-Admin: 1` and the configured `Origin`;
+frame commands retain their existing `X-Inkhibit-Frame: 1` header.
 
 | Request | Successful response |
 | --- | --- |

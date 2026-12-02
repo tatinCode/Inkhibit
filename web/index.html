@@ -8,68 +8,17 @@
   <link rel="stylesheet" href="./styles.css">
   <script src="./app.js" defer></script>
 </head>
-<body class="locked">
-  <section id="login-screen" class="login-screen" aria-labelledby="login-title">
-    <aside class="login-art" aria-hidden="true">
-      <span class="brand">Inkhibit<span>.</span></span>
-      <div class="login-artwork">
-        <div class="abstract-art"><span></span><span></span><span></span></div>
-      </div>
-      <div class="login-art-caption">
-        <p class="eyebrow">An exhibition of your own</p>
-        <p>Good art.<br>A little more time.</p>
-        <span>Six colors. Endless stories.</span>
-      </div>
-    </aside>
-    <form id="login-form" class="login-card" inert>
-      <span class="badge">Frontend preview</span>
-      <p class="eyebrow">Your personal gallery</p>
-      <h1 id="login-title">Welcome<br>to your quiet corner.</h1>
-      <p class="muted">A space for the pictures you want to live with.</p>
-
-      <label for="login-name">Username</label>
-      <input
-        id="login-name"
-        name="username"
-        type="text"
-        autocomplete="username"
-        value="owner"
-        maxlength="80"
-        required
-      >
-
-      <label for="login-password">Password</label>
-      <input
-        id="login-password"
-        name="password"
-        type="password"
-        autocomplete="current-password"
-        required
-      >
-
-      <button type="submit" class="button primary">
-        Enter your gallery <span aria-hidden="true">↗</span>
-      </button>
-
-      <p class="demo-warning">
-        Frontend demo: any username and password work.
-        This screen does not provide real security.
-      </p>
-    </form>
-  </section>
-
+<body>
   <header class="header">
       <a class="brand" href="#frame" data-view-link>Inkhibit<span>.</span></a>
       <nav class="view-nav" aria-label="Main navigation">
         <a href="#frame" data-view-link aria-current="page">Frame</a>
         <a href="#gallery" data-view-link>Gallery</a>
-        <a href="#add-photo" data-view-link>Add photo</a>
+        <a href="#add-photo" data-view-link data-admin hidden>Add photo</a>
       </nav>
       <div class="header-actions">
-        <span class="badge"><span class="status-dot" aria-hidden="true"></span> No authentication</span>
-      <button id="logout" type="button" class="button secondary">
-          Log out
-      </button>
+        <button id="sign-in" type="button" class="button secondary">Sign in</button>
+        <button id="logout" type="button" class="button secondary" hidden>Sign out</button>
       </div>
   </header>
 
@@ -91,7 +40,7 @@
             <p id="panel-status" class="badge" hidden></p>
             <p id="frame-status" class="muted" role="status">Checking frame status…</p>
             <p id="frame-schedule" class="muted" hidden></p>
-            <div class="frame-navigation" role="group" aria-label="Change artwork on the frame">
+            <div class="frame-navigation" data-admin hidden role="group" aria-label="Change artwork on the frame">
               <button id="frame-previous" type="button" class="button secondary" disabled>Previous</button>
               <button id="frame-next" type="button" class="button primary" disabled>Next</button>
             </div>
@@ -99,7 +48,7 @@
               <button id="frame-cancel" type="button" class="button secondary" hidden disabled>Cancel pending change</button>
               <p id="frame-change-status" class="muted" role="status"></p>
             </div>
-            <form id="frame-settings">
+            <form id="frame-settings" data-admin hidden>
               <label for="frame-interval">Frame rotation interval</label>
               <div class="frame-interval-fields">
                 <input id="frame-interval" type="number" inputmode="numeric" min="1" step="1" value="3" required disabled>
@@ -114,7 +63,7 @@
               <button id="frame-save" class="button secondary" type="submit" disabled>Save interval</button>
             </form>
             <p id="frame-feedback" class="feedback" role="status"></p>
-            <div class="frame-shuffle" role="group" aria-label="Frame playback order">
+            <div class="frame-shuffle" data-admin hidden role="group" aria-label="Frame playback order">
               <button id="frame-shuffle" type="button" class="button secondary" aria-pressed="false" disabled><span>Shuffle<span id="frame-shuffle-state" aria-hidden="true"></span></span></button>
               <button id="frame-reshuffle" type="button" class="button secondary" disabled>Reshuffle upcoming</button>
             </div>
@@ -324,6 +273,20 @@
     <span>Inkhibit · Frontend prototype</span>
   </footer>
 
+  <dialog id="login-screen" aria-labelledby="login-title">
+    <form id="login-form" class="login-form" method="post" inert>
+      <h2 id="login-title">Sign in</h2>
+      <label for="login-password">Admin password</label>
+      <input id="login-password" name="password" type="password" autocomplete="current-password" maxlength="1024" required>
+      <label class="remember-me"><input id="remember-me" type="checkbox"> Remember me for 30 days</label>
+      <p id="login-feedback" class="feedback" role="status"></p>
+      <div class="dialog-actions">
+        <button id="login-cancel" type="button" class="button secondary">Cancel</button>
+        <button id="login-submit" type="submit" class="button primary" disabled>Sign in</button>
+      </div>
+    </form>
+  </dialog>
+  <p id="auth-feedback" class="auth-feedback feedback" role="status"></p>
   <dialog id="delete-dialog" aria-labelledby="delete-title" aria-describedby="delete-description">
     <form method="dialog" class="delete-dialog-content">
       <p class="eyebrow">A little room for something new</p>
@@ -335,6 +298,6 @@
       </div>
     </form>
   </dialog>
-  <noscript><p class="noscript-message">This frontend prototype needs JavaScript to open the gallery and process images.</p></noscript>
+  <noscript><p class="noscript-message">Inkhibit needs JavaScript to open the gallery and process images.</p></noscript>
 </body>
 </html>

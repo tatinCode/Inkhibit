@@ -35,6 +35,13 @@ const artworkName = document.querySelector("#artwork-name");
 const artworkDetails = document.querySelector("#artwork-details");
 const loginScreen = document.querySelector("#login-screen");
 const loginForm = document.querySelector("#login-form");
+const loginButton = document.querySelector("#sign-in");
+const loginPassword = document.querySelector("#login-password");
+const rememberMe = document.querySelector("#remember-me");
+const loginSubmit = document.querySelector("#login-submit");
+const loginFeedback = document.querySelector("#login-feedback");
+const authFeedback = document.querySelector("#auth-feedback");
+const adminControls = [...document.querySelectorAll("[data-admin]")];
 const logoutButton = document.querySelector("#logout");
 const addButton = document.querySelector("#add-to-gallery");
 const collectionGrid = document.querySelector("#collection-grid");
@@ -128,7 +135,9 @@ let nextChangeAt = 0;
 let collectionPage = 1;
 let frameStatus = null;
 let frameUnavailable = "Checking frame status…";
-let framePoll = null;
+let authAvailable = false;
+let authBusy = false;
+let authVersion = 0;
 let frameReading = false;
 let frameSending = null;
 let frameRequestVersion = 0;
@@ -157,17 +166,22 @@ const LONG_PRESS_MS = 350;
 const collection = [];
 const ARTWORKS_PER_PAGE = 24;
 
+function syncSignOut() {
+  logoutButton.disabled = authBusy || reorderSaving || Boolean(frameSending)
+    || albumAction === "upload" || albumAction === "delete";
+}
+
 function syncEditorControls() {
   const ready = signedIn && previewReady && !loadingImage;
   const canEditAlbum = signedIn && albumReady && albumAction === null;
   saveButton.disabled = !ready;
   addButton.disabled = !ready || !canEditAlbum;
   addButton.textContent = albumAction === "upload" ? "Adding artwork…" : "Add to gallery ＋";
-  refreshAlbumButton.disabled = !signedIn || albumAction !== null || reorderDraft !== null;
+  refreshAlbumButton.disabled = albumAction !== null || reorderDraft !== null;
   reorderButton.hidden = !signedIn || !albumReady || collection.length === 0 || reorderDraft !== null;
   reorderButton.disabled = albumAction !== null;
   reorderSave.disabled = reorderCancel.disabled = reorderSaving || albumAction !== null;
-  logoutButton.disabled = albumAction === "upload" || albumAction === "delete";
+  syncSignOut();
   collectionGrid.setAttribute("aria-busy", String(albumAction !== null));
   reorderList.setAttribute("aria-busy", String(albumAction !== null || reorderSaving));
   for (const button of reorderList.querySelectorAll(".remove-artwork")) {
@@ -212,19 +226,31 @@ function albumArtwork(id) {
   return { id, name: `Artwork ${id}`, url: `${ALBUM_URL}/${id}` };
 }
 
-function albumRequest(url, options = {}) {
-  return fetch(url, { cache: "no-store", signal: AbortSignal.timeout(15000), ...options });
+async function albumRequest(url, options = {}) {
+  const modifying = options.method && options.method !== "GET";
+  const headers = new Headers(options.headers);
+  if (modifying) headers.set("X-Inkhibit-Admin", "1");
+  const response = await fetch(url, {
+    cache: "no-store", signal: AbortSignal.timeout(15000), ...options, headers,
+  });
+  if (modifying && !url.startsWith("/api/auth/") && response.status === 401) {
+    ++authVersion;
+    setAdmin(false);
+    authFeedback.textContent = "Your session expired. Sign in to make changes.";
+    throw new Error("Sign in again to make changes.");
+  }
+  return response;
 }
 
 function showView({ focus = false } = {}) {
   const id = window.location.hash.slice(1);
-  const active = appViews.find((view) => view.id === id) ?? appViews[0];
+  const active = appViews.find((view) => view.id === id && (signedIn || id !== "add-photo")) ?? appViews[0];
   for (const view of appViews) view.hidden = view !== active;
   for (const link of viewNavLinks) {
     if (link.hash === `#${active.id}`) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  if (focus && signedIn) {
+  if (focus) {
     active.querySelector("h1").focus({ preventScroll: true });
     window.scrollTo({ top: 0, behavior: "instant" });
   }
@@ -286,11 +312,12 @@ function renderFrameChange(status) {
     : status?.phase === "cooldown" ? "Refresh queued."
     : status?.phase === "refreshing" ? "Refreshing…"
     : frameChangeFeedback || (status?.phase === "preparing" ? "Preparing frame update…" : "");
-  const message = signedIn ? progress : "";
+  const message = progress;
   if (frameChangeStatus.textContent !== message) frameChangeStatus.textContent = message;
 }
 
 function renderFrame() {
+  syncSignOut();
   const status = frameStatus;
   const previewUrl = isAlbumId(status?.displayed) ? albumArtwork(status.displayed).url : null;
   if (framePreview.getAttribute("src") !== previewUrl) {
@@ -334,7 +361,7 @@ function renderFrame() {
     const units = [...frameUnit.options].reverse();
     const unit = units.find((option) => status.intervalSeconds % Number(option.value) === 0);
     const amount = unit ? status.intervalSeconds / Number(unit.value) : status.intervalSeconds;
-    const next = status.manualOnly ? " Automatic rotation is paused. Use Next or Previous to change the frame."
+    const next = status.manualOnly ? (signedIn ? " Automatic rotation is paused. Use Next or Previous to change the frame." : " Automatic rotation is paused.")
       : status.nextChange === null ? ""
         : ` Next scheduled change: ${new Date(status.nextChange * 1000).toLocaleString()}.`;
     const pending = status.intervalPending ? " Interval change queued." : "";
@@ -348,10 +375,9 @@ function renderFrame() {
 }
 
 async function loadFrame() {
-  if (!signedIn || frameReading || frameSending) return;
-  const session = sessionVersion;
+  if (frameReading || frameSending) return;
   const version = frameRequestVersion;
-  const stale = () => session !== sessionVersion || version !== frameRequestVersion;
+  const stale = () => version !== frameRequestVersion;
   frameReading = true;
   try {
     const response = await albumRequest(FRAME_URL);
@@ -386,11 +412,9 @@ async function loadFrame() {
     frameAwaitingQueue = false;
     frameUnavailable = "Could not reach the frame server.";
   } finally {
-    if (session === sessionVersion) {
-      frameReading = false;
-      renderFrame();
-      if (version !== frameRequestVersion && !frameSending) void loadFrame();
-    }
+    frameReading = false;
+    renderFrame();
+    if (version !== frameRequestVersion && !frameSending) void loadFrame();
   }
 }
 
@@ -498,8 +522,7 @@ function albumError(response, action) {
 }
 
 async function loadAlbum() {
-  if (!signedIn || albumAction !== null) return;
-  const currentSession = sessionVersion;
+  if (albumAction !== null) return;
   albumAction = "load";
   setGalleryFeedback("Loading the album…");
   syncEditorControls();
@@ -512,7 +535,6 @@ async function loadAlbum() {
       throw new Error("The server returned an invalid album list.");
     }
     const order = await loadFrameOrder();
-    if (currentSession !== sessionVersion) return;
     frameOrder = order;
     const rank = new Map((order ?? []).map((id, index) => [id, index]));
     const known = new Set(ids);
@@ -530,16 +552,13 @@ async function loadAlbum() {
     albumReady = true;
     setGalleryFeedback("Album loaded.");
   } catch (error) {
-    if (currentSession !== sessionVersion) return;
     albumReady = false;
     setGalleryFeedback(error instanceof TypeError || error.name === "TimeoutError"
       ? "Could not reach the album. Use Refresh album to try again."
       : error.message, true);
   } finally {
-    if (currentSession === sessionVersion) {
-      albumAction = null;
-      renderCollection();
-    }
+    albumAction = null;
+    renderCollection();
   }
 }
 
@@ -928,74 +947,132 @@ saveButton.addEventListener("click", () => {
   }, "image/png");
 });
 
-// This form only unlocks the UI. Its credentials are never sent to the server.
-loginForm.addEventListener("submit", (event) => {
-  event.preventDefault();
-  signedIn = true;
-  sessionVersion++;
-  loginForm.reset();
-  loginScreen.hidden = true;
-  document.body.classList.remove("locked");
+function setAdmin(value) {
+  if (value !== signedIn) {
+    signedIn = value;
+    sessionVersion++;
+    if (!value) {
+      if (deleteDialog.open) deleteDialog.close("cancel");
+      reorderSaving = false;
+      orderCheckVersion++;
+      if (reorderDraft !== null) leaveReorder();
+      // An in-flight frame command may have rejected an expired session.
+      frameSending = frameCancellation = null;
+      frameAwaitingQueue = false;
+      frameChangeFeedback = shuffleFeedback = "";
+      shuffleFeedbackError = false;
+      setFrameFeedback("");
+      latestRequest++;
+      loadingImage = false;
+      if (cropFrame !== null) window.cancelAnimationFrame(cropFrame);
+      cropFrame = null;
+      sourceImage = null;
+      sourceName = "";
+      previewReady = false;
+      viewUpload.hidden = canvas.hidden = true;
+      emptyState.hidden = false;
+      context.clearRect(0, 0, WIDTH, HEIGHT);
+      processingContext.clearRect(0, 0, WIDTH, HEIGHT);
+      artworkName.textContent = "Untitled, for now";
+      artworkDetails.textContent = "Your artwork will appear here.";
+      setFeedback("Originals stay in your browser. Only the processed PNG is uploaded.");
+      if (location.hash === "#add-photo") history.replaceState(null, "", "#frame");
+    }
+  }
+  for (const control of adminControls) control.hidden = !signedIn;
+  loginButton.hidden = signedIn;
+  logoutButton.hidden = !signedIn;
   showView();
-  void loadAlbum();
-  void loadFrame();
-  framePoll = window.setInterval(loadFrame, 5000);
-  logoutButton.focus({ preventScroll: true });
-  window.scrollTo(0, 0);
+  syncEditorControls();
+  renderFrame();
+}
+
+async function loadAuth() {
+  if (authBusy) return;
+  const version = ++authVersion;
+  try {
+    const response = await albumRequest("/api/auth");
+    if (!response.ok) return;
+    const data = await response.json();
+    if (version !== authVersion) return;
+    authAvailable = data.available === true;
+    const expired = signedIn && data.signedIn !== true;
+    setAdmin(data.signedIn === true);
+    if (expired) authFeedback.textContent = "Your session expired. Sign in to make changes.";
+  } catch {
+    // Keep the last known status on a temporary connection failure.
+  }
+}
+
+loginButton.addEventListener("click", async () => {
+  if (loginScreen.open) return;
+  loginForm.reset();
+  authFeedback.textContent = "";
+  loginFeedback.textContent = "Checking sign-in availability…";
+  loginSubmit.disabled = true;
+  loginScreen.showModal();
+  loginPassword.focus();
+  await loadAuth();
+  if (!loginScreen.open) return;
+  if (signedIn) { loginScreen.close(); return; }
+  loginSubmit.disabled = !authAvailable;
+  loginFeedback.textContent = authAvailable ? "" : "Admin sign-in is available only on the configured HTTPS address.";
 });
 
-logoutButton.addEventListener("click", () => {
+document.querySelector("#login-cancel").addEventListener("click", () => {
+  if (!authBusy) loginScreen.close();
+});
+loginScreen.addEventListener("cancel", (event) => {
+  if (authBusy) event.preventDefault();
+});
+loginScreen.addEventListener("close", () => loginForm.reset());
+
+loginForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!authAvailable || authBusy) return;
+  authBusy = loginSubmit.disabled = true;
+  ++authVersion;
+  loginFeedback.textContent = "Signing in…";
+  try {
+    const response = await albumRequest("/api/auth/login", {
+      method: "POST", headers: { "Content-Type": "text/plain" },
+      body: `${rememberMe.checked ? "1" : "0"}\n${loginPassword.value}`,
+    });
+    if (response.status !== 204) {
+      loginFeedback.textContent = response.status === 401 ? "Incorrect password."
+        : response.status === 429 ? "Too many attempts. Wait a minute and try again."
+        : "Could not sign in. Check the HTTPS address and try again.";
+      loginPassword.select();
+      return;
+    }
+    setAdmin(true);
+    loginScreen.close();
+  } catch {
+    loginFeedback.textContent = "Could not reach the server. Try again.";
+  } finally {
+    authBusy = loginSubmit.disabled = false;
+    syncEditorControls();
+    if (signedIn) logoutButton.focus({ preventScroll: true });
+  }
+});
+
+logoutButton.addEventListener("click", async () => {
   if (logoutButton.disabled) return;
-  signedIn = false;
-  sessionVersion++;
-  window.clearInterval(framePoll);
-  framePoll = null;
-  frameStatus = null;
-  frameUnavailable = "Checking frame status…";
-  frameReading = frameIntervalInitialized = false;
-  frameSending = frameCancellation = null;
-  frameAwaitingQueue = false;
-  frameChangeFeedback = "";
-  shuffleFeedback = "";
-  shuffleFeedbackError = false;
-  setFrameFeedback("");
-  renderFrame();
-  albumAction = null;
-  albumReady = false;
-  endReorderDrag();
-  reorderDraft = null;
-  reorderSaving = false;
-  reorderRemoved = false;
-  reorderMovable = false;
-  frameOrder = null;
-  frameOrderSynced = false;
-  orderCheckVersion++;
-  collection.length = 0;
-  collectionPage = 1;
-  selectedArtworkId = null;
-  galleryPreviewPanel.open = false;
-  viewUpload.hidden = true;
-  latestRequest++;
-  loadingImage = false;
-  if (cropFrame !== null) window.cancelAnimationFrame(cropFrame);
-  cropFrame = null;
-  sourceImage = null;
-  sourceName = "";
-  previewReady = false;
-  pauseSlideshow();
-  canvas.hidden = true;
-  emptyState.hidden = false;
-  context.clearRect(0, 0, WIDTH, HEIGHT);
-  processingContext.clearRect(0, 0, WIDTH, HEIGHT);
-  artworkName.textContent = "Untitled, for now";
-  artworkDetails.textContent = "Your artwork will appear here.";
-  setFeedback("Originals stay in your browser. Only the processed PNG is uploaded.");
-  setGalleryFeedback("");
-  renderCollection();
-  document.body.classList.add("locked");
-  loginScreen.hidden = false;
-  document.querySelector("#login-name").focus();
-  window.scrollTo(0, 0);
+  authBusy = true;
+  ++authVersion;
+  syncEditorControls();
+  try {
+    const response = await albumRequest("/api/auth/logout", { method: "POST" });
+    if (response.status !== 204) throw new Error("Sign-out failed");
+    setAdmin(false);
+    authFeedback.textContent = "";
+    loginButton.focus({ preventScroll: true });
+  } catch {
+    authFeedback.textContent = "Could not sign out. Try again.";
+  } finally {
+    authBusy = false;
+    syncEditorControls();
+  }
 });
 
 function intervalMilliseconds() {
@@ -1064,7 +1141,7 @@ collectionPreview.addEventListener("error", () => {
 });
 
 function selectArtwork(id) {
-  if (!signedIn || !collection.some((artwork) => artwork.id === id)) return;
+  if (!collection.some((artwork) => artwork.id === id)) return;
   selectedArtworkId = id;
   galleryPreviewPanel.open = true;
 
@@ -1154,7 +1231,7 @@ function renderPagination() {
 }
 
 function goToCollectionPage(page) {
-  if (!signedIn || !Number.isSafeInteger(page) || page < 1 || page > collectionPageCount()) return;
+  if (!Number.isSafeInteger(page) || page < 1 || page > collectionPageCount()) return;
   if (page === collectionPage) return;
 
   const focusedControl = document.activeElement;
@@ -1184,7 +1261,6 @@ pageJumpInput.addEventListener("input", () => {
 
 pageJumpForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  if (!signedIn) return;
   const page = pageJumpInput.valueAsNumber;
   pageJumpInput.setCustomValidity("");
 
@@ -1362,7 +1438,7 @@ addButton.addEventListener("click", async () => {
 });
 
 slideshowButton.addEventListener("click", () => {
-  if (!signedIn || collection.length < 2) return;
+  if (collection.length < 2) return;
   if (slideshowTimer !== null) {
     pauseSlideshow();
     return;
@@ -1396,7 +1472,7 @@ slideshowInterval.addEventListener("change", () => {
 // Edit mode arranges a local draft; the frame's order changes only on Save.
 // Removing a photo with × is immediate, as in the dialog's warning.
 reorderButton.addEventListener("click", async () => {
-  if (reorderButton.disabled || reorderDraft !== null) return;
+  if (!signedIn || reorderButton.disabled || reorderDraft !== null) return;
   const session = sessionVersion;
   await loadAlbum();
   if (session !== sessionVersion || !albumReady || reorderDraft !== null || collection.length === 0) return;
@@ -1803,5 +1879,10 @@ async function confirmFrameOrder(ids, session) {
 
 showView();
 renderCollection();
-// Do not allow the form's default submission if the script fails to initialize.
 loginForm.inert = false;
+void loadAuth();
+void loadAlbum();
+void loadFrame();
+window.setInterval(loadFrame, 5000);
+window.setInterval(loadAuth, 30000);
+window.addEventListener("focus", loadAuth);

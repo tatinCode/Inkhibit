@@ -10,17 +10,21 @@ From the repository root, run a built server with an album directory outside
 Open <http://127.0.0.1:8080>. No npm install or frontend build is needed. For
 Pi setup and LAN access, see [Serve the web gallery](../README.md#serve-the-web-gallery).
 
-With static hosting or without `--album-root`, you can still prepare and
-download previews, but the server album is unavailable.
+Without `--album-root`, the server album is unavailable. Without configured
+HTTPS authentication, the gallery is read-only. See
+[Enable admin sign-in](../README.md#enable-admin-sign-in).
 
 ## Try the gallery
 
-Use **Frame**, **Gallery**, and **Add photo** to switch views. Navigation sits
+**Frame** opens first. Guests can see the current artwork and browse
+**Gallery** without signing in. Use **Sign in** in the header to unlock
+**Add photo**, **Edit**, and frame controls. Navigation sits
 at the bottom on phones and in the header on desktop. Switching views keeps
 your crop and gallery selection. After an upload, **View in gallery** opens
 the collection without clearing the editor.
 
-1. Enter any nonempty username and password on the demo login screen.
+1. Sign in with the Pi's admin password to make changes. Check **Remember me**
+   to stay signed in on that browser for 30 days.
 2. Choose or drop a JPG/PNG in the artwork editor (up to 20 MB and 24 megapixels).
 3. Adjust crop/fit and nearest-color/Floyd–Steinberg processing. In **Fill frame**,
    use **Zoom** (1×–4×) and drag the preview with a mouse or finger to reposition
@@ -52,12 +56,12 @@ The server stores only processed PNGs and their IDs, so the gallery labels them
 settings does not change existing gallery items. The preview colors are
 approximate, not calibrated representations of the physical panel.
 
-## Prototype boundaries
+## Local deployment and previews
 
-- **The login is not authentication.** No password is checked, stored, or sent.
-  Use only on a trusted network and do not expose the server to the internet.
-- Logging out clears the editor and stops the browser slideshow. The album
-  stays on disk and loads again the next time the gallery is opened.
+- Admin sign-in requires the configured HTTPS address. Use Inkhibit only on a
+  trusted LAN; don't expose it to the internet.
+- Signing out clears the editor without closing the Frame or Gallery. Guest
+  browsing and the browser slideshow remain available.
 - The slideshow changes only the browser preview. The Pi server manages
   [panel rotation](../README.md#timed-album-rotation) independently.
 - Image decoding is delegated to the browser. The pixel limit is checked after
@@ -76,8 +80,6 @@ away, even if you then choose **Cancel**. Pagination returns after saving or
 cancelling. Moving photos is available only when the server runs the frame;
 without it, Edit only removes photos.
 
-Authentication is planned.
-
 ## Optional browser regression tests
 
 The frontend itself still needs no npm packages. The regression suite uses
@@ -90,7 +92,8 @@ node /tmp/opencode/inkhibit-ui-tests/node_modules/playwright/cli.js install chro
 NODE_PATH=/tmp/opencode/inkhibit-ui-tests/node_modules node web/tests/pagination.cjs
 ```
 
-The test starts its own local server with mock album and frame APIs. It covers
-frame controls, listing, upload bytes, deletion, API errors, large IDs, pagination, browser slideshow
+The test starts its own local server with mock auth, album, and frame APIs. It
+covers guest browsing, sign-in and expiry, frame controls, listing, upload bytes,
+deletion, API errors, large IDs, pagination, browser slideshow
 playback, and mobile layouts. It never contacts physical hardware. To use an
 existing Chromium binary, set `INKHIBIT_CHROMIUM` to its path.
