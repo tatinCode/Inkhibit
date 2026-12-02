@@ -900,6 +900,164 @@ body.locked > footer {
   font-size: 20px;
 }
 
+/* Equal columns keep Edit as wide as Refresh album. */
+.collection-actions {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 8px;
+}
+
+.reorder-panel {
+  display: grid;
+  gap: 12px;
+}
+
+.reorder-actions {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 0;
+  background: var(--page);
+}
+
+.reorder-actions .button,
+.reorder-moves .button {
+  min-height: 44px;
+}
+
+.reorder-help {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.reorder-grid {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reorder-item {
+  position: relative;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.reorder-item.dragging {
+  border-color: var(--accent);
+  border-style: dashed;
+  opacity: 0.4;
+}
+
+.reorder-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 10;
+  margin: 0;
+  border-color: var(--accent);
+  list-style: none;
+  box-shadow: 0 12px 28px rgb(0 0 0 / 22%);
+  opacity: 0.95;
+  pointer-events: none;
+  rotate: 2deg;
+  will-change: transform;
+}
+
+.reorder-grid.is-dragging,
+.reorder-grid.is-dragging .reorder-item {
+  cursor: grabbing;
+}
+
+.reorder-grid.remove-only .reorder-item {
+  cursor: default;
+}
+
+.reorder-item .button,
+.remove-artwork {
+  cursor: pointer;
+}
+
+/* A 44px target around a smaller visible circle in the photo's corner. */
+.remove-artwork {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 0;
+}
+
+.remove-artwork::before {
+  content: "×";
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid rgb(255 255 255 / 70%);
+  border-radius: 50%;
+  color: #fff;
+  background: rgb(156 60 49 / 92%);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 30%);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.remove-artwork:hover::before {
+  background: #7d2f26;
+}
+
+.remove-artwork:disabled {
+  cursor: default;
+}
+
+.remove-artwork:disabled::before {
+  opacity: 0.45;
+}
+
+.reorder-moves {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.reorder-moves .button {
+  padding: 4px;
+  line-height: 1.2;
+}
+
+.reorder-item[data-drop-side]::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  width: 4px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.reorder-item[data-drop-side="before"]::after {
+  left: -6px;
+}
+
+.reorder-item[data-drop-side="after"]::after {
+  right: -6px;
+}
+
 .collection-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
@@ -959,19 +1117,6 @@ body.locked > footer {
 .collection-item-footer small {
   color: var(--muted);
   font-size: 10px;
-}
-
-.delete-artwork {
-  min-height: 32px;
-  padding: 6px;
-  border: 0;
-  color: #9c3c31;
-  background: transparent;
-  font-size: 11px;
-}
-
-.delete-artwork:hover {
-  text-decoration: underline;
 }
 
 .collection-list-empty {

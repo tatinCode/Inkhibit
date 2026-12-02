@@ -28,7 +28,7 @@ endif()
 set(rotation_cases
     defaults intervals invalid_order invalid_queue invalid_history
     sequential_cycle empty_single preserved_queue shuffle_cycles reshuffle
-    shuffle_toggle
+    shuffle_toggle custom_order
     selection deleted_history success_queue success_navigation abandoned_history
     rejected_target history_limit deadline_limits failed_display multiple_cycles
     reconcile_unchanged reconcile_deletions reconcile_additions
@@ -74,7 +74,7 @@ endif()
 set(rotation_step_cases
     first_start first_start_empty waiting overdue new_cycle shuffle_saved
     forward_history empty_album single_image reconcile deleted_current
-    replacement manual_commands shuffle_commands deadline_overflow
+    replacement manual_commands shuffle_commands order_commands deadline_overflow
     save_before_display display_failure save_after_display clock_after_display
     stop invalid_display_result missing_callbacks invalid_state
 )
@@ -131,7 +131,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 set(rotation_worker_cases
-    constructor_validation stop_before_run first_display frame_commands cancel_cooldown shuffle_controls resume_waiting resume_paused
+    constructor_validation stop_before_run first_display frame_commands cancel_cooldown shuffle_controls order_controls resume_waiting resume_paused
     album_change_wakes stop_cancels_display error_backoff stop_during_backoff
     corrupt_state
 )

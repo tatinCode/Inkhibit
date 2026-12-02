@@ -3,7 +3,9 @@
 #include "inkhibit/album/rotation_step.hpp"
 #include "inkhibit/album/rotation_store.hpp"
 
+#include <algorithm>
 #include <stdexcept>
+#include <unordered_set>
 #include <utility>
 #include <chrono>
 #include <random>
@@ -85,7 +87,7 @@ namespace inkhibit::album {
 
     bool RotationWorker::settings_pending() const {
         return pending_interval_.has_value() || pending_shuffle_.has_value()
-            || reshuffle_requested_;
+            || reshuffle_requested_ || pending_order_.has_value();
     }
 
     bool RotationWorker::request_shuffle(bool shuffle) {
@@ -115,6 +117,29 @@ namespace inkhibit::album {
         status_.busy = true;
         changed_.notify_one();
         return true;
+    }
+
+    bool RotationWorker::request_order(std::vector<ImageId> order) {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        if (stop_requested_.load() || !status_.ready || order.size() < 2
+                || order.size() != order_.size()
+                || !std::is_permutation(order.begin(), order.end(), order_.begin())) {
+            return false;
+        }
+        std::unordered_set<ImageId> unique(order.begin(), order.end());
+        if (unique.size() != order.size()) {
+            return false;
+        }
+        pending_order_ = std::move(order);
+        status_.order_pending = true;
+        status_.busy = true;
+        changed_.notify_one();
+        return true;
+    }
+
+    std::vector<ImageId> RotationWorker::order() const {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        return order_;
     }
 
     bool RotationWorker::request_cancel() {
@@ -196,6 +221,8 @@ namespace inkhibit::album {
                 snapshot.interval_pending = pending_interval_.has_value();
                 snapshot.shuffle_pending = pending_shuffle_.has_value() || reshuffle_requested_;
                 snapshot.can_reshuffle = snapshot.can_reshuffle && !snapshot.shuffle_pending;
+                snapshot.order_pending = pending_order_.has_value();
+                order_ = state.rotation->order;
                 status_ = snapshot;
             }
             const auto result = display_(id, stop, control);
@@ -214,7 +241,9 @@ namespace inkhibit::album {
             snapshot.interval_pending = pending_interval_.has_value();
             snapshot.shuffle_pending = pending_shuffle_.has_value() || reshuffle_requested_;
             snapshot.can_reshuffle = snapshot.can_reshuffle && !snapshot.shuffle_pending;
+            snapshot.order_pending = pending_order_.has_value();
             snapshot.busy = navigation_.has_value() || settings_pending();
+            if (state.rotation) order_ = state.rotation->order;
             if (navigation_ || snapshot.interval_pending) snapshot.phase = RotationPhase::preparing;
             cancel_requested_ = false;
             status_ = snapshot;
@@ -239,6 +268,7 @@ namespace inkhibit::album {
                 if (!command.direction) {
                     command.interval = std::exchange(pending_interval_, std::nullopt);
                     command.shuffle = std::exchange(pending_shuffle_, std::nullopt);
+                    command.order = std::exchange(pending_order_, std::nullopt);
                     command.reshuffle = std::exchange(reshuffle_requested_, false);
                 }
             }

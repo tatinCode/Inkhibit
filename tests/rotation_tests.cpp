@@ -303,6 +303,54 @@ void shuffle_toggle()
     expect_invalid([&] { album::set_rotation_shuffle(state, true, random); });
 }
 
+void custom_order()
+{
+    // Shown 1 → 2. Upcoming: 3, 4, 5.
+    album::RotationState base;
+    base.order = {1, 2, 3, 4, 5};
+    base.remaining = {3, 4, 5};
+    base.history = {1, 2};
+    base.history_position = 1;
+    base.next_change = Clock::time_point{100h};
+
+    // Upcoming images follow the gallery order; consumed ones are not replayed.
+    auto state = base;
+    REQUIRE(album::set_rotation_order(state, {5, 2, 4, 1, 3}));
+    REQUIRE(state.order == (Ids{5, 2, 4, 1, 3}));
+    REQUIRE(state.remaining == (Ids{5, 4, 3}));
+    REQUIRE(state.history == base.history);
+    REQUIRE(state.history_position == base.history_position);
+    REQUIRE(state.next_change == base.next_change);
+
+    // The next cycle starts after the displayed image in the new order.
+    std::mt19937 random{1};
+    state.remaining.clear();
+    state.history = {1, 2, 5, 4, 3};
+    state.history_position = 4;
+    album::prepare_rotation_cycle(state, random);
+    REQUIRE(state.remaining == (Ids{5, 2, 4, 1, 3}));
+
+    // Shuffle keeps its queue; the order applies once shuffle is off.
+    state = base;
+    state.settings.shuffle = true;
+    state.remaining = {4, 5, 3};
+    REQUIRE(album::set_rotation_order(state, {3, 1, 2, 5, 4}));
+    REQUIRE(state.remaining == (Ids{4, 5, 3}));
+    REQUIRE(state.order == (Ids{3, 1, 2, 5, 4}));
+
+    // Stale or invalid orders leave state unchanged.
+    for (const auto& order : std::vector<Ids>{
+            {1, 2, 3, 4}, {1, 2, 3, 4, 5, 6}, {1, 2, 3, 4, 6},
+            {1, 2, 3, 4, 4}, {}}) {
+        state = base;
+        REQUIRE(!album::set_rotation_order(state, order));
+        require_same(state, base);
+    }
+    state = base;
+    REQUIRE(album::set_rotation_order(state, base.order));
+    require_same(state, base);
+}
+
 void selection()
 {
     auto state = example();
@@ -818,6 +866,7 @@ int main(int argc, char** argv)
             {"shuffle_cycles", shuffle_cycles},
             {"reshuffle", reshuffle},
             {"shuffle_toggle", shuffle_toggle},
+            {"custom_order", custom_order},
             {"selection", selection},
             {"deleted_history", deleted_history},
             {"success_queue", success_queue},

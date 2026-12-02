@@ -180,6 +180,40 @@ namespace inkhibit::album {
         state = std::move(updated);
     }
 
+    bool set_rotation_order(RotationState& state,
+            const std::vector<ImageId>& order) {
+        validate_rotation_state(state);
+
+        if (order.size() != state.order.size()) {
+            return false;
+        }
+        const std::unordered_set<ImageId> known(
+                state.order.begin(), state.order.end());
+        std::unordered_set<ImageId> seen;
+        for (const auto id : order) {
+            if (known.count(id) == 0 || !seen.insert(id).second) {
+                return false;
+            }
+        }
+
+        auto updated = state;
+        updated.order = order;
+        if (!updated.settings.shuffle) {
+            // Upcoming images follow the new order as shown in the gallery.
+            const std::unordered_set<ImageId> pending(
+                    updated.remaining.begin(), updated.remaining.end());
+            updated.remaining.clear();
+            for (const auto id : order) {
+                if (pending.count(id) != 0) {
+                    updated.remaining.push_back(id);
+                }
+            }
+        }
+        validate_rotation_state(updated);
+        state = std::move(updated);
+        return true;
+    }
+
     std::optional<RotationTarget> next_rotation_target(
             const RotationState& state) {
         validate_rotation_state(state);
