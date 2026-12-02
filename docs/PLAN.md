@@ -260,9 +260,12 @@ Rotation decisions:
 
 Verify a two-image timed advance on the Pi after uploading from the browser.
 
-Verify on the Pi that a saved order survives a restart and that the next
-scheduled change follows it, without forcing extra refreshes.
-The remaining work is authentication.
+The Pi smoke test for manual reordering passed: with shuffle off, the saved
+order survived a service restart and the next scheduled change followed it
+without a forced refresh.
+
+Authentication is the next feature. The gallery remains trusted-LAN-only
+until authentication is implemented.
 User-initiated web updates are a later step,
 after signed Pi releases and administrator authentication. No unauthenticated
 public deployment is intended.
