@@ -1405,8 +1405,8 @@ reorderButton.addEventListener("click", async () => {
   // Without a synced frame order, photos can still be removed but not moved.
   reorderMovable = frameOrderSynced;
   reorderHelp.textContent = reorderMovable ? REORDER_HELP : frameOrder === null
-    ? "Album order is unavailable because the frame isn't running. × removes a photo right away."
-    : "The frame is still catching up with album changes, so photos can't be moved yet. × removes a photo right away.";
+    ? "Photos can't be moved because the frame isn't running."
+    : "The frame is catching up. Try moving photos again later.";
   renderReorderList();
   renderCollection();
   setGalleryFeedback(reorderMovable
