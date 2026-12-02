@@ -947,8 +947,23 @@ body.locked > footer {
 
 .reorder-item.dragging {
   border-color: var(--accent);
-  box-shadow: 0 6px 18px rgb(0 0 0 / 12%);
-  opacity: 0.6;
+  border-style: dashed;
+  opacity: 0.4;
+}
+
+.reorder-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 10;
+  margin: 0;
+  border-color: var(--accent);
+  list-style: none;
+  box-shadow: 0 12px 28px rgb(0 0 0 / 22%);
+  opacity: 0.95;
+  pointer-events: none;
+  rotate: 2deg;
+  will-change: transform;
 }
 
 .reorder-handle {

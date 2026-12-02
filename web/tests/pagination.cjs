@@ -589,10 +589,21 @@ async function main() {
     await page.mouse.down();
     await page.mouse.move(over.x + over.width / 4, over.y + over.height / 2, { steps: 8 });
     assert.equal(await card("2").getAttribute("data-drop-side"), "before");
+    // A copy of the thumbnail follows the pointer while the original holds its slot.
+    const ghost = page.locator(".reorder-ghost");
+    assert.equal(await ghost.count(), 1);
+    assert.equal(await ghost.locator("img").getAttribute("src"), "/api/album/5");
+    const ghostBox = await ghost.boundingBox();
+    const pointerX = over.x + over.width / 4;
+    const pointerY = over.y + over.height / 2;
+    assert(pointerX > ghostBox.x && pointerX < ghostBox.x + ghostBox.width);
+    assert(pointerY > ghostBox.y && pointerY < ghostBox.y + ghostBox.height);
+    assert.equal(await page.locator(".reorder-ghost").evaluate((el) => getComputedStyle(el).pointerEvents), "none");
     assert.deepEqual(await order(), ["1", "2", "3", "4", "5"]); // Marker doesn't shift the grid.
     assert.equal(await page.locator(".reorder-item.dragging").getAttribute("data-artwork-id"), "5");
     await page.mouse.up();
     assert.equal(await page.locator("[data-drop-side]").count(), 0);
+    assert.equal(await page.locator(".reorder-ghost").count(), 0);
     assert.deepEqual(await order(), ["1", "5", "2", "3", "4"]);
 
     // Touch: a quick swipe doesn't reorder; a press and hold drags across rows.

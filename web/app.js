@@ -1512,9 +1512,31 @@ function activateReorderDrag() {
   if (!drag || drag.active) return;
   drag.timer = null;
   drag.active = true;
+  // A copy of the thumbnail follows the pointer; the original keeps its slot.
+  const box = drag.item.getBoundingClientRect();
+  drag.offsetX = drag.startX - box.left;
+  drag.offsetY = drag.startY - box.top;
+  // Copy the whole card so the grabbed handle stays under the pointer.
+  drag.ghost = drag.item.cloneNode(true);
+  drag.ghost.className = "collection-item reorder-ghost";
+  drag.ghost.removeAttribute("data-artwork-id");
+  drag.ghost.removeAttribute("data-drop-side");
+  drag.ghost.setAttribute("aria-hidden", "true");
+  drag.ghost.inert = true;
+  drag.ghost.style.width = `${box.width}px`;
+  drag.ghost.style.height = `${box.height}px`;
+  document.body.append(drag.ghost);
+  moveReorderGhost();
   drag.item.classList.add("dragging");
   reorderList.classList.add("is-dragging");
   navigator.vibrate?.(10);
+}
+
+function moveReorderGhost() {
+  const drag = reorderDrag;
+  if (!drag?.ghost) return;
+  drag.ghost.style.transform =
+    `translate(${drag.x - drag.offsetX}px, ${drag.y - drag.offsetY}px)`;
 }
 
 function updateDropTarget() {
@@ -1584,6 +1606,7 @@ function endReorderDrag() {
   reorderDrag = null;
   if (drag.timer !== null) window.clearTimeout(drag.timer);
   if (drag.frame !== null) window.cancelAnimationFrame(drag.frame);
+  drag.ghost?.remove();
   drag.marker?.removeAttribute("data-drop-side");
   drag.item.classList.remove("dragging");
   reorderList.classList.remove("is-dragging");
@@ -1602,6 +1625,7 @@ document.addEventListener("pointermove", (event) => {
     return;
   }
   event.preventDefault();
+  moveReorderGhost();
   updateDropTarget();
   if (drag.frame === null) drag.frame = window.requestAnimationFrame(autoScrollReorder);
 });
