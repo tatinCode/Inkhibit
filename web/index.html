@@ -276,8 +276,19 @@
   <dialog id="login-screen" aria-labelledby="login-title">
     <form id="login-form" class="login-form" method="post" inert>
       <h2 id="login-title">Sign in</h2>
-      <label for="login-password">Admin password</label>
+      <div id="setup-name-field" hidden>
+        <label for="setup-name">Display name</label>
+        <input id="setup-name" type="text" autocomplete="name" maxlength="80" disabled>
+      </div>
+      <div id="login-username-field" hidden>
+        <label for="login-username">Username</label>
+        <input id="login-username" name="username" type="text" autocomplete="username"
+          autocapitalize="none" spellcheck="false" maxlength="40" pattern="[a-zA-Z0-9._\-]{1,40}"
+          title="Use letters, numbers, dots, underscores, or hyphens." disabled>
+      </div>
+      <label for="login-password">Password</label>
       <input id="login-password" name="password" type="password" autocomplete="current-password" maxlength="1024" required>
+      <p id="setup-password-help" class="preview-note" hidden>Use at least 12 characters.</p>
       <label class="remember-me"><input id="remember-me" type="checkbox"> Remember me for 30 days</label>
       <p id="login-feedback" class="feedback" role="status"></p>
       <div class="dialog-actions">

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <fstream>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
 #include <vector>
@@ -26,6 +27,8 @@ void init_crypto() {
 }
 
 void private_directory(const fs::path& path) {
+    if (mkdir(path.c_str(), 0700) != 0 && errno != EEXIST)
+        throw std::runtime_error("Could not create auth directory");
     struct stat info {};
     if (lstat(path.c_str(), &info) != 0 || !S_ISDIR(info.st_mode)
             || info.st_uid != geteuid() || (info.st_mode & 077) != 0) {
@@ -33,7 +36,8 @@ void private_directory(const fs::path& path) {
     }
 }
 
-void write_private(const fs::path& destination, const std::string& contents) {
+// On first setup publish the complete record without replacing an existing account.
+bool write_private(const fs::path& destination, const std::string& contents, bool create_only = false) {
     auto pattern = (destination.parent_path() / ".tmp-XXXXXX").string();
     const int fd = mkstemp(pattern.data());
     if (fd < 0) throw std::runtime_error("Could not create private auth file");
@@ -45,10 +49,83 @@ void write_private(const fs::path& destination, const std::string& contents) {
         offset += static_cast<std::size_t>(count);
     }
     const bool written = offset == contents.size() && fsync(fd) == 0;
-    if (close(fd) != 0 || !written || rename(pattern.c_str(), destination.c_str()) != 0) {
-        unlink(pattern.c_str());
-        throw std::runtime_error("Could not save private auth file");
+    const bool closed = close(fd) == 0;
+    if (written && closed) {
+        if (!create_only && rename(pattern.c_str(), destination.c_str()) == 0) return true;
+        if (create_only) {
+            const bool linked = link(pattern.c_str(), destination.c_str()) == 0;
+            const bool exists = !linked && errno == EEXIST;
+            unlink(pattern.c_str());
+            if (linked || exists) return linked;
+            throw std::runtime_error("Could not create account file");
+        }
     }
+    unlink(pattern.c_str());
+    throw std::runtime_error("Could not save private auth file");
+}
+
+bool valid_username(std::string_view name) {
+    return !name.empty() && name.size() <= 40 &&
+        name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") == name.npos;
+}
+
+bool valid_display_name(std::string_view name) {
+    return name.size() <= 160 && name.find_first_not_of(' ') != name.npos
+        && std::none_of(name.begin(), name.end(), [](unsigned char c) { return c < 32 || c == 127; });
+}
+
+bool valid_hash(std::string_view hash) {
+    return hash.substr(0, 10) == "$argon2id$" && hash.size() < crypto_pwhash_STRBYTES;
+}
+
+struct Account {
+    std::string username;
+    std::string display_name;
+    std::string hash;
+
+    std::string serialize() const {
+        return username + '\n' + display_name + '\n' + hash + '\n';
+    }
+};
+
+bool private_file_exists(const fs::path& path) {
+    struct stat info {};
+    if (lstat(path.c_str(), &info) != 0) {
+        if (errno == ENOENT) return false;
+        throw std::runtime_error("Could not inspect the auth file");
+    }
+    if (!S_ISREG(info.st_mode) || info.st_uid != geteuid() || (info.st_mode & 077) != 0
+            || info.st_size > 512) {
+        throw std::runtime_error("Auth files must be private regular files owned by the service user");
+    }
+    return true;
+}
+
+std::optional<Account> read_account(const fs::path& path) {
+    if (!private_file_exists(path)) return std::nullopt;
+    Account account;
+    std::ifstream input(path);
+    if (!std::getline(input, account.username) || !std::getline(input, account.display_name)
+            || !std::getline(input, account.hash) || !valid_username(account.username)
+            || !valid_display_name(account.display_name) || !valid_hash(account.hash)
+            || input.peek() != std::char_traits<char>::eof()) {
+        throw std::runtime_error("Invalid admin account file");
+    }
+    return account;
+}
+
+std::string hash_password(std::string_view password) {
+    char hash[crypto_pwhash_STRBYTES] {};
+    if (crypto_pwhash_str_alg(hash, password.data(), password.size(),
+            crypto_pwhash_OPSLIMIT_INTERACTIVE, crypto_pwhash_MEMLIMIT_INTERACTIVE,
+            crypto_pwhash_ALG_ARGON2ID13) != 0) {
+        throw std::runtime_error("Could not hash admin password");
+    }
+    return hash;
+}
+
+bool remember_flag(std::string_view body) {
+    return body.size() >= 3 && body[1] == '\n' && (body[0] == '0' || body[0] == '1');
 }
 
 std::string read_secret(const char* prompt) {
@@ -101,35 +178,39 @@ AdminAuth::AdminAuth(fs::path directory, std::string origin)
     }
     authority_ = origin_.substr(8);
     private_directory(directory_);
-    const auto file = directory_ / "password";
-    struct stat info {};
-    if (lstat(file.c_str(), &info) != 0 || !S_ISREG(info.st_mode)
-            || info.st_uid != geteuid() || (info.st_mode & 077) != 0) {
-        throw std::runtime_error("Run --set-password as the service user before enabling authentication");
-    }
-    std::ifstream input(file);
-    if (!std::getline(input, password_hash_) || password_hash_.compare(0, 10, "$argon2id$") != 0
-            || password_hash_.size() >= crypto_pwhash_STRBYTES) {
-        throw std::runtime_error("Invalid admin password hash");
+    if (const auto account = read_account(directory_ / "account")) {
+        username_ = account->username;
+        password_hash_ = account->hash;
+    } else if (private_file_exists(directory_ / "password")) {
+        std::ifstream input(directory_ / "password");
+        if (!std::getline(input, password_hash_) || !valid_hash(password_hash_))
+            throw std::runtime_error("Invalid admin password hash");
     }
 }
 
 void AdminAuth::set_password(const fs::path& directory) {
     init_crypto();
-    if (mkdir(directory.c_str(), 0700) != 0 && errno != EEXIST)
-        throw std::runtime_error("Could not create auth directory");
     private_directory(directory);
+    auto account = read_account(directory / "account");
     auto password = read_secret("New admin password (at least 12 characters): ");
     auto confirmation = read_secret("Confirm admin password: ");
     const bool valid = password.size() >= 12 && password.size() <= 1024 && password == confirmation;
     sodium_memzero(confirmation.data(), confirmation.size());
-    char hash[crypto_pwhash_STRBYTES] {};
-    const bool hashed = valid && crypto_pwhash_str_alg(hash, password.data(), password.size(),
-        crypto_pwhash_OPSLIMIT_INTERACTIVE, crypto_pwhash_MEMLIMIT_INTERACTIVE,
-        crypto_pwhash_ALG_ARGON2ID13) == 0;
+    std::string hash;
+    try {
+        if (valid) hash = hash_password(password);
+    } catch (...) {
+        sodium_memzero(password.data(), password.size());
+        throw;
+    }
     sodium_memzero(password.data(), password.size());
-    if (!hashed) throw std::runtime_error("Could not set password: check length and confirmation");
-    write_private(directory / "password", std::string(hash) + '\n');
+    if (!valid) throw std::runtime_error("Could not set password: check length and confirmation");
+    if (account) {
+        account->hash = std::move(hash);
+        write_private(directory / "account", account->serialize());
+    } else {
+        write_private(directory / "password", hash + '\n');
+    }
 }
 
 bool AdminAuth::secure(const httplib::Request& request) const {
@@ -173,7 +254,7 @@ std::string AdminAuth::token_digest(std::string_view token) const {
 }
 
 bool AdminAuth::signed_in(const std::string& digest) {
-    if (digest.empty()) return false;
+    if (password_hash_.empty() || digest.empty()) return false;
     const auto now = Clock::now();
     const auto session = sessions_.find(digest);
     if (session != sessions_.end()) return session->second > now;
@@ -197,13 +278,20 @@ bool AdminAuth::authorize(const httplib::Request& request, httplib::Response& re
 void AdminAuth::login(const httplib::Request& request, httplib::Response& response) {
     no_store(response);
     if (!same_origin_write(request)) { response.status = 403; return; }
-    const auto split = request.body.find('\n');
-    if (split != 1 || request.body.size() < 3 || request.body.size() > 1026
-            || (request.body[0] != '0' && request.body[0] != '1')) {
-        response.status = 400;
-        return;
-    }
     const std::lock_guard<std::mutex> lock(mutex_);
+    if (password_hash_.empty()) { response.status = 409; return; }
+    const std::string_view body = request.body;
+    if (!remember_flag(body) || body.size() > 1067) { response.status = 400; return; }
+    auto password = body.substr(2);
+    std::string_view username;
+    if (!username_.empty()) {
+        const auto split = password.find('\n');
+        if (split == password.npos) { response.status = 400; return; }
+        username = password.substr(0, split);
+        password.remove_prefix(split + 1);
+        if (!valid_username(username)) { response.status = 400; return; }
+    }
+    if (password.empty() || password.size() > 1024) { response.status = 400; return; }
     const auto now = std::chrono::steady_clock::now();
     if (now >= retry_at_) { retry_at_ = now + 1min; failures_ = 0; }
     if (failures_ >= 5) {
@@ -211,12 +299,48 @@ void AdminAuth::login(const httplib::Request& request, httplib::Response& respon
         response.set_header("Retry-After", "60");
         return;
     }
-    if (crypto_pwhash_str_verify(password_hash_.c_str(), request.body.data() + 2,
-            request.body.size() - 2) != 0) {
+    const bool correct_password = crypto_pwhash_str_verify(password_hash_.c_str(),
+        password.data(), password.size()) == 0;
+    if (!correct_password || username != username_) {
         if (++failures_ == 5) retry_at_ = std::chrono::steady_clock::now() + 1min;
         response.status = 401;
         return;
     }
+    issue_session(request, response, body[0] == '1');
+}
+
+void AdminAuth::setup(const httplib::Request& request, httplib::Response& response) {
+    no_store(response);
+    if (!same_origin_write(request)) { response.status = 403; return; }
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (!password_hash_.empty()) { response.status = 409; return; }
+    const std::string_view body = request.body;
+    if (!remember_flag(body) || body.size() > 1228) { response.status = 400; return; }
+    const auto user_end = body.find('\n', 2);
+    if (user_end == body.npos) { response.status = 400; return; }
+    const auto name_end = body.find('\n', user_end + 1);
+    if (name_end == body.npos) { response.status = 400; return; }
+    const auto username = body.substr(2, user_end - 2);
+    const auto name = body.substr(user_end + 1, name_end - user_end - 1);
+    const auto password = body.substr(name_end + 1);
+    if (!valid_username(username) || !valid_display_name(name)
+            || password.size() < 12 || password.size() > 1024
+            || std::any_of(password.begin(), password.end(), [](unsigned char c) { return c < 32 || c == 127; })) {
+        response.status = 400;
+        return;
+    }
+    const Account account{std::string(username), std::string(name), hash_password(password)};
+    if (!write_private(directory_ / "account", account.serialize(), true)) {
+        response.status = 409;
+        return;
+    }
+    username_ = account.username;
+    password_hash_ = account.hash;
+    issue_session(request, response, body[0] == '1');
+}
+
+// The caller holds mutex_ and has verified or just created the account.
+void AdminAuth::issue_session(const httplib::Request& request, httplib::Response& response, bool remember) {
     const auto previous = session_digest(request);
     if (!previous.empty()) {
         sessions_.erase(previous);
@@ -227,7 +351,7 @@ void AdminAuth::login(const httplib::Request& request, httplib::Response& respon
     const auto token = encode(bytes, sizeof bytes);
     const auto digest = token_digest(token);
     const auto wall_now = Clock::now();
-    if (request.body[0] == '1') {
+    if (remember) {
         // Bound disk usage and clean up expired entries when a login is issued.
         std::vector<std::pair<std::time_t, fs::path>> active;
         for (const auto& entry : fs::directory_iterator(directory_)) {
@@ -259,10 +383,16 @@ void AdminAuth::add_routes(httplib::Server& server) {
         const bool available = secure(request);
         const bool logged_in = available && signed_in(session_digest(request));
         response.set_content(std::string("{\"available\":") + (available ? "true" : "false")
-            + ",\"signedIn\":" + (logged_in ? "true" : "false") + "}\n", "application/json");
+            + ",\"signedIn\":" + (logged_in ? "true" : "false")
+            + ",\"setupRequired\":" + (available && password_hash_.empty() ? "true" : "false")
+            + ",\"usernameRequired\":" + (available && !username_.empty() ? "true" : "false")
+            + "}\n", "application/json");
     });
     server.Post("/api/auth/login", [this](const auto& request, auto& response) {
         login(request, response);
+    });
+    server.Post("/api/auth/setup", [this](const auto& request, auto& response) {
+        setup(request, response);
     });
     server.Post("/api/auth/logout", [this](const auto& request, auto& response) {
         no_store(response);

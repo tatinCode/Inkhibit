@@ -298,20 +298,10 @@ state.
 ### Enable admin sign-in
 
 Everyone on the trusted LAN can see the Frame and browse the Gallery without
-signing in. One local admin password unlocks uploads, removals, reordering, and
-frame controls. Guests do not need an account.
+signing in. One local admin account unlocks uploads, removals, reordering, and
+frame controls.
 
-1. Set or change the admin password at a terminal as the service account:
-
-   ```sh
-   sudo -u inkhibit /opt/inkhibit/current/inkhibit-server --set-password /var/lib/inkhibit/auth
-   ```
-
-   The command prompts for a password of at least 12 characters and saves an
-   Argon2id hash. Keep this directory private and outside the web root.
-   Changing the password revokes all previous logins after the service restarts.
-
-2. Use `sudo systemctl edit inkhibit` to bind the backend to loopback and set
+1. Use `sudo systemctl edit inkhibit` to bind the backend to loopback and set
    the exact HTTPS address you will open in the browser:
 
    ```ini
@@ -320,7 +310,7 @@ frame controls. Guests do not need an account.
    ExecStart=/opt/inkhibit/current/inkhibit-server --bind 127.0.0.1 --web-root /opt/inkhibit/current/web --album-root /var/lib/inkhibit/album --auth-dir /var/lib/inkhibit/auth --auth-origin https://bippy.local
    ```
 
-3. Configure an HTTPS reverse proxy **on the same Pi**. For example, in the
+2. Configure an HTTPS reverse proxy **on the same Pi**. For example, in the
    Caddyfile (replace `bippy.local` in both configurations if needed):
 
    ```caddyfile
@@ -338,12 +328,33 @@ frame controls. Guests do not need an account.
    site, including your phone. Don't bypass certificate warnings or expose the
    proxy or backend to the internet.
 
-4. Reload the proxy, then `sudo systemctl restart inkhibit`. Open
-   `https://bippy.local` and choose **Sign in** in the header. **Remember me**
-   keeps the browser signed in for 30 days, including after a service restart.
-   Without it, the session ends when the browser discards its session cookies,
-   when the service restarts, or after 24 hours, whichever comes first.
-   **Sign out** revokes the current session without closing the gallery.
+3. Reload the proxy, then `sudo systemctl restart inkhibit`. Open
+   `https://bippy.local` and choose **Set up account** in the header. Pick a
+   display name, username, and password of at least 12 characters. Setup
+   signs you in automatically. The next time, use **Sign in** with that
+   username and password.
+
+   **Set up the account promptly on a trusted LAN.** Until an account exists,
+   anyone who can reach the configured HTTPS address can claim it. An existing
+   password-only installation still uses **Sign in** with its original password
+   and does not reopen setup.
+
+**Remember me** keeps the browser signed in for 30 days, including after a
+service restart. Without it, the session ends when the browser discards its
+session cookies, when the service restarts, or after 24 hours, whichever comes
+first. **Sign out** revokes the current session without closing the gallery.
+
+If you forget the password, change it from the Pi terminal as the service
+account, then restart Inkhibit to revoke existing sign-ins:
+
+```sh
+sudo systemctl stop inkhibit
+sudo -u inkhibit /opt/inkhibit/current/inkhibit-server --set-password /var/lib/inkhibit/auth
+sudo systemctl start inkhibit
+```
+
+The auth directory must be private and outside the web root. Inkhibit creates
+it if missing and stores an Argon2id password hash, not the password.
 
 For a local hardware-free build, use the same flags with a private directory
 owned by the user running the server, and point a local HTTPS proxy at its

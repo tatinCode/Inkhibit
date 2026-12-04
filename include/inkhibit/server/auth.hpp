@@ -28,10 +28,13 @@ private:
     std::string token_digest(std::string_view token) const;
     std::string session_digest(const httplib::Request& request) const;
     void login(const httplib::Request& request, httplib::Response& response);
+    void setup(const httplib::Request& request, httplib::Response& response);
+    void issue_session(const httplib::Request& request, httplib::Response& response, bool remember);
 
     std::filesystem::path directory_;
     std::string origin_;
     std::string authority_;
+    std::string username_;
     std::string password_hash_;
     std::mutex mutex_;
     std::unordered_map<std::string, Clock::time_point> sessions_;

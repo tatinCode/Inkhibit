@@ -804,21 +804,24 @@ void test_password_file(const fs::path& directory, bool replace = false)
     fs::permissions(directory / "password", fs::perms::owner_read | fs::perms::owner_write);
 }
 
-ServerProcess start_album(Site& site, const fs::path& root, bool with_auth = true)
+ServerProcess start_album(Site& site, const fs::path& root, bool with_auth = true,
+    bool seed_legacy = true)
 {
     const auto auth = site.directory.path / "auth";
     std::vector<std::string> flags{"--bind", "127.0.0.1", "--album-root", root.string()};
     if (with_auth) {
-        test_password_file(auth);
+        if (seed_legacy) test_password_file(auth);
         flags.insert(flags.end(), {"--auth-dir", auth.string(), "--auth-origin", "https://frame.test"});
     }
     return start_server_process(site.web, site.directory.path / "server.log", flags);
 }
 
-std::string sign_in(httplib::Client& client, bool remember = false)
+std::string sign_in(httplib::Client& client, bool remember = false,
+    const std::string& username = "")
 {
     const auto result = client.Post("/api/auth/login", proxy_headers,
-        std::string(remember ? "1\n" : "0\n") + test_password, "text/plain");
+        std::string(remember ? "1\n" : "0\n")
+            + (username.empty() ? "" : username + '\n') + test_password, "text/plain");
     check_response(result, 204, "");
     const auto cookie = result->get_header_value("Set-Cookie");
     REQUIRE(contains(cookie, "; Path=/; Secure; HttpOnly; SameSite=Strict"));
@@ -851,7 +854,10 @@ void test_admin_auth()
     {
         auto process = start_album(site, root);
         auto client = album_client(process.port);
-        check_json(client.Get("/api/auth", proxy_headers), 200, "{\"available\":true,\"signedIn\":false}\n");
+        check_json(client.Get("/api/auth", proxy_headers), 200,
+            "{\"available\":true,\"signedIn\":false,\"setupRequired\":false,\"usernameRequired\":false}\n");
+        check_response(client.Post("/api/auth/setup", proxy_headers,
+            "0\nintruder\nOther Admin\n" + test_password, "text/plain"), 409, "");
         check_json(client.Get("/api/album"), 200, "{\"images\":[]}\n");
         check_response(client.Post("/api/album", proxy_headers, png_body(), "image/png"), 401, "");
         check_response(client.Delete("/api/album/1", proxy_headers), 401, "");
@@ -881,10 +887,12 @@ void test_admin_auth()
         auto client = album_client(process.port);
         auto headers = proxy_headers;
         headers.emplace("Cookie", transient);
-        check_json(client.Get("/api/auth", headers), 200, "{\"available\":true,\"signedIn\":false}\n");
+        check_json(client.Get("/api/auth", headers), 200,
+            "{\"available\":true,\"signedIn\":false,\"setupRequired\":false,\"usernameRequired\":false}\n");
         headers.erase("Cookie");
         headers.emplace("Cookie", persistent);
-        check_json(client.Get("/api/auth", headers), 200, "{\"available\":true,\"signedIn\":true}\n");
+        check_json(client.Get("/api/auth", headers), 200,
+            "{\"available\":true,\"signedIn\":true,\"setupRequired\":false,\"usernameRequired\":false}\n");
         check_response(client.Delete("/api/album/1", headers), 204, "");
         const auto logout = client.Post("/api/auth/logout", headers, "", "text/plain");
         check_response(logout, 204, "");
@@ -909,6 +917,86 @@ void test_admin_auth()
         }
         headers.emplace("Cookie", expired);
         check_response(client.Post("/api/album", headers, png_body(), "image/png"), 401, "");
+    }
+}
+
+void test_account_setup()
+{
+    Site site;
+    const auto root = site.directory.path / "album";
+    const auto record = site.directory.path / "auth" / "account";
+    std::string winner;
+    std::string remembered;
+    const auto payload = [](const std::string& name) {
+        return "1\n" + name + "\nFrame Owner\n" + test_password;
+    };
+    {
+        auto process = start_album(site, root, true, false);
+        auto client = album_client(process.port);
+        check_json(client.Get("/api/auth", proxy_headers), 200,
+            "{\"available\":true,\"signedIn\":false,\"setupRequired\":true,\"usernameRequired\":false}\n");
+        check_json(client.Get("/api/album"), 200, "{\"images\":[]}\n");
+        check_response(client.Post("/api/album", proxy_headers, png_body(), "image/png"), 401, "");
+        check_response(client.Post("/api/auth/login", proxy_headers, "0\n" + test_password, "text/plain"), 409, "");
+        const auto expect_setup = [&](const httplib::Headers& headers, const std::string& body, int code) {
+            check_response(client.Post("/api/auth/setup", headers, body, "text/plain"), code, "");
+        };
+        auto headers = proxy_headers;
+        headers.erase("X-Forwarded-Proto");
+        expect_setup(headers, payload("owner"), 403);
+        headers = proxy_headers;
+        headers.erase("Origin");
+        headers.emplace("Origin", "https://elsewhere.test");
+        expect_setup(headers, payload("owner"), 403);
+        headers = proxy_headers;
+        headers.erase("X-Inkhibit-Admin");
+        expect_setup(headers, payload("owner"), 403);
+        expect_setup(proxy_headers, payload("bad name"), 400);
+        expect_setup(proxy_headers, "1\nowner\n \n" + test_password, 400);
+        expect_setup(proxy_headers, "1\nowner\nFrame Owner\nshort", 400);
+        REQUIRE(!fs::exists(record));
+
+        struct Attempt { int status = 0; std::string cookie; };
+        const auto attempt = [&](const std::string& name, Attempt& output) {
+            auto connection = album_client(process.port);
+            const auto result = connection.Post("/api/auth/setup", proxy_headers, payload(name), "text/plain");
+            if (result) {
+                output.status = result->status;
+                output.cookie = result->get_header_value("Set-Cookie");
+            }
+        };
+        Attempt first;
+        Attempt second;
+        std::thread other([&] { attempt("second", second); });
+        attempt("first", first);
+        other.join();
+        REQUIRE((first.status == 204 && second.status == 409)
+            || (second.status == 204 && first.status == 409));
+        const auto& cookie = first.status == 204 ? first.cookie : second.cookie;
+        REQUIRE(contains(cookie, "; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=2592000"));
+        remembered = cookie.substr(0, cookie.find(';'));
+        winner = first.status == 204 ? "first" : "second";
+        const auto stored = read_file(record);
+        REQUIRE(stored.find(winner + "\nFrame Owner\n$argon2id$") == 0);
+        REQUIRE(!contains(stored, test_password));
+        REQUIRE(fs::status(record).permissions() == (fs::perms::owner_read | fs::perms::owner_write));
+        expect_setup(proxy_headers, payload("other"), 409);
+        headers = proxy_headers;
+        headers.emplace("Cookie", remembered);
+        check_json(client.Post("/api/album", headers, png_body(), "image/png"), 201, "{\"id\":\"1\"}\n");
+    }
+    {
+        auto process = start_album(site, root, true, false);
+        auto client = album_client(process.port);
+        auto headers = proxy_headers;
+        headers.emplace("Cookie", remembered);
+        check_json(client.Get("/api/auth", headers), 200,
+            "{\"available\":true,\"signedIn\":true,\"setupRequired\":false,\"usernameRequired\":true}\n");
+        check_response(client.Post("/api/auth/login", proxy_headers,
+            "0\nwrong\n" + test_password, "text/plain"), 401, "");
+        check_response(client.Post("/api/auth/login", proxy_headers,
+            "0\n" + winner + "\nincorrect", "text/plain"), 401, "");
+        REQUIRE(!sign_in(client, false, winner).empty());
     }
 }
 
@@ -1301,6 +1389,7 @@ int main(int argc, char** argv)
             {"album_disabled", test_album_disabled},
             {"frame_without_display", test_frame_without_display},
             {"admin_auth", test_admin_auth},
+            {"account_setup", test_account_setup},
             {"album_lifecycle", test_album_lifecycle},
             {"album_read_image", test_album_read_image},
             {"album_read_ids", test_album_read_ids},

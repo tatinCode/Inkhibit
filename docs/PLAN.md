@@ -263,9 +263,11 @@ Verify a two-image timed advance on the Pi after uploading from the browser.
 The Pi smoke test for manual reordering passed: with shuffle off, the saved
 order survived a restart and the next scheduled change followed it.
 
-Validate HTTPS on the Pi and sign in from a phone. Check that the Frame opens
-for guests, admin controls appear after signing in, and **Remember me** lasts
-through a service restart. No forced panel refresh is needed. User-initiated
+Validate HTTPS and **Set up account** on the Pi from a phone. Check that the
+Frame opens for guests, the first setup unlocks admin controls and closes
+registration, and **Remember me** lasts through a service restart. Setup is
+first-come-first-served on the trusted LAN; an existing admin password keeps
+registration closed. No forced panel refresh is needed. User-initiated
 web updates are a later step, after signed Pi releases. No public deployment
 is intended.
 

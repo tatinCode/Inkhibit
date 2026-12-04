@@ -30,12 +30,15 @@ async function main() {
   const currentOrder = () => frameOrder ?? [...album.keys()];
   const frameCommands = [];
   let session = null;
+  let account = null;
   let loginCount = 0;
   const server = http.createServer((request, response) => {
     const json = (status, data) =>
       response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(data));
     const authenticated = session !== null && request.headers.cookie === `test-session=${session}`;
-    if (request.url === "/api/auth") return json(200, { available: true, signedIn: authenticated });
+    if (request.url === "/api/auth") return json(200, {
+      available: true, signedIn: authenticated, setupRequired: !account, usernameRequired: Boolean(account),
+    });
     if (request.url.startsWith("/api/auth/") && request.method === "POST") {
       assert.equal(request.headers["x-inkhibit-admin"], "1");
       if (request.url.endsWith("/logout")) {
@@ -46,7 +49,13 @@ async function main() {
       request.setEncoding("utf8");
       request.on("data", (chunk) => { body += chunk; });
       request.on("end", () => {
-        if (body.slice(2) !== "test-password") return response.writeHead(401).end();
+        const [, username, displayNameOrPassword, password] = body.split("\n");
+        if (request.url.endsWith("/setup")) {
+          if (account) return response.writeHead(409).end();
+          account = { username, displayName: displayNameOrPassword, password };
+        } else if (!account || username !== account.username || displayNameOrPassword !== account.password) {
+          return response.writeHead(401).end();
+        }
         session = String(++loginCount);
         const age = body.startsWith("1\n") ? "; Max-Age=2592000" : "";
         response.writeHead(204, { "Set-Cookie": `test-session=${session}; Path=/; HttpOnly${age}` }).end();
@@ -194,7 +203,8 @@ async function main() {
     }
     async function signIn({ remember = false } = {}) {
       await page.locator("#sign-in").click();
-      await page.locator("#login-password").fill("test-password");
+      await page.locator("#login-username").fill("frame-owner");
+      await page.locator("#login-password").fill("test-password!");
       if (remember) await page.locator("#remember-me").check();
       await page.locator("#login-submit").click();
       await page.locator("#logout").waitFor();
@@ -265,10 +275,22 @@ async function main() {
     await page.locator(".artwork-pick").last().click();
     assert.equal(await page.locator("#collection-current-name").innerText(), "Artwork 2");
     assert.equal(await page.locator("#reorder-album").isVisible(), false);
-    await page.locator("#sign-in").click();
+    await page.getByRole("button", { name: "Set up account", exact: true }).click();
+    await page.locator("#setup-name").fill("Frame Owner");
+    await page.locator("#login-username").fill("frame-owner");
+    await page.locator("#login-password").fill("test-password!");
+    await page.locator("#remember-me").check();
+    await page.locator("#login-submit").click();
+    await page.locator("#logout").waitFor();
+    assert.equal(account.displayName, "Frame Owner");
+    assert.equal(await page.locator("#gallery").isVisible(), true);
+    await signOut();
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    assert.equal(await page.locator("#setup-name").isVisible(), false);
+    await page.locator("#login-username").fill("frame-owner");
     await page.locator("#login-password").fill("wrong");
     await page.locator("#login-submit").click();
-    await page.getByText("Incorrect password.").waitFor();
+    await page.getByText("Incorrect username or password.").waitFor();
     await page.locator("#login-cancel").click();
     await signIn({ remember: true });
     assert.equal(await page.locator("#gallery").isVisible(), true);
@@ -276,7 +298,7 @@ async function main() {
     assert(cookie.expires > Date.now() / 1000 + 29 * 86400);
     await page.reload();
     await page.locator("#logout").waitFor();
-    assert.equal(loginCount, 1);
+    assert.equal(loginCount, 2);
 
     for (const count of [0, 1, 23, 24, 25, 48, 49]) {
       await seed(count);

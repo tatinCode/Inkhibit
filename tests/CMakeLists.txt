@@ -402,7 +402,7 @@ set(server_cases
     invalid_root duplicate_port rebind
     cli_help cli_usage cli_invalid_root cli_port_in_use cli_signals
     cli_default_bind
-    frame_without_display admin_auth
+    frame_without_display admin_auth account_setup
     album_disabled album_lifecycle album_invalid_uploads album_content_type
     album_read_image album_read_ids album_read_error
     album_payload_limit album_host album_allowed_hosts album_delete_ids album_private_root

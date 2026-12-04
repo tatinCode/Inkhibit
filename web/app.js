@@ -36,6 +36,12 @@ const artworkDetails = document.querySelector("#artwork-details");
 const loginScreen = document.querySelector("#login-screen");
 const loginForm = document.querySelector("#login-form");
 const loginButton = document.querySelector("#sign-in");
+const loginTitle = document.querySelector("#login-title");
+const loginUsername = document.querySelector("#login-username");
+const loginUsernameField = document.querySelector("#login-username-field");
+const setupName = document.querySelector("#setup-name");
+const setupNameField = document.querySelector("#setup-name-field");
+const setupPasswordHelp = document.querySelector("#setup-password-help");
 const loginPassword = document.querySelector("#login-password");
 const rememberMe = document.querySelector("#remember-me");
 const loginSubmit = document.querySelector("#login-submit");
@@ -136,6 +142,10 @@ let collectionPage = 1;
 let frameStatus = null;
 let frameUnavailable = "Checking frame status…";
 let authAvailable = false;
+let setupRequired = false;
+let usernameRequired = false;
+let authFormSetup = false;
+let authFormUsername = false;
 let authBusy = false;
 let authVersion = 0;
 let frameReading = false;
@@ -980,6 +990,7 @@ function setAdmin(value) {
     }
   }
   for (const control of adminControls) control.hidden = !signedIn;
+  loginButton.textContent = setupRequired ? "Set up account" : "Sign in";
   loginButton.hidden = signedIn;
   logoutButton.hidden = !signedIn;
   showView();
@@ -996,6 +1007,8 @@ async function loadAuth() {
     const data = await response.json();
     if (version !== authVersion) return;
     authAvailable = data.available === true;
+    setupRequired = authAvailable && data.setupRequired === true;
+    usernameRequired = authAvailable && data.usernameRequired === true;
     const expired = signedIn && data.signedIn !== true;
     setAdmin(data.signedIn === true);
     if (expired) authFeedback.textContent = "Your session expired. Sign in to make changes.";
@@ -1004,19 +1017,38 @@ async function loadAuth() {
   }
 }
 
+function showAuthForm() {
+  authFormSetup = setupRequired;
+  authFormUsername = setupRequired || usernameRequired;
+  const label = authFormSetup ? "Set up account" : "Sign in";
+  loginTitle.textContent = loginSubmit.textContent = label;
+  setupNameField.hidden = setupPasswordHelp.hidden = !setupRequired;
+  setupName.disabled = !setupRequired;
+  setupName.required = setupRequired;
+  loginUsernameField.hidden = !authFormUsername;
+  loginUsername.disabled = !authFormUsername;
+  loginUsername.required = authFormUsername;
+  loginPassword.autocomplete = setupRequired ? "new-password" : "current-password";
+  loginPassword.minLength = setupRequired ? 12 : 1;
+  loginSubmit.disabled = !authAvailable;
+  return authFormSetup ? setupName : authFormUsername ? loginUsername : loginPassword;
+}
+
 loginButton.addEventListener("click", async () => {
   if (loginScreen.open) return;
   loginForm.reset();
   authFeedback.textContent = "";
   loginFeedback.textContent = "Checking sign-in availability…";
+  const firstField = showAuthForm();
   loginSubmit.disabled = true;
   loginScreen.showModal();
-  loginPassword.focus();
+  firstField.focus();
   await loadAuth();
   if (!loginScreen.open) return;
   if (signedIn) { loginScreen.close(); return; }
-  loginSubmit.disabled = !authAvailable;
-  loginFeedback.textContent = authAvailable ? "" : "Admin sign-in is available only on the configured HTTPS address.";
+  const field = showAuthForm();
+  if (field !== firstField) field.focus();
+  loginFeedback.textContent = authAvailable ? "" : "Admin access is available only on the configured HTTPS address.";
 });
 
 document.querySelector("#login-cancel").addEventListener("click", () => {
@@ -1032,25 +1064,47 @@ loginForm.addEventListener("submit", async (event) => {
   if (!authAvailable || authBusy) return;
   authBusy = loginSubmit.disabled = true;
   ++authVersion;
-  loginFeedback.textContent = "Signing in…";
+  const creating = authFormSetup;
+  loginFeedback.textContent = creating ? "Setting up account…" : "Signing in…";
+  const fields = [rememberMe.checked ? "1" : "0"];
+  if (authFormUsername) fields.push(loginUsername.value);
+  if (creating) fields.push(setupName.value.trim());
+  fields.push(loginPassword.value);
+  let accountChanged = false;
   try {
-    const response = await albumRequest("/api/auth/login", {
+    const response = await albumRequest(creating ? "/api/auth/setup" : "/api/auth/login", {
       method: "POST", headers: { "Content-Type": "text/plain" },
-      body: `${rememberMe.checked ? "1" : "0"}\n${loginPassword.value}`,
+      body: fields.join("\n"),
     });
     if (response.status !== 204) {
-      loginFeedback.textContent = response.status === 401 ? "Incorrect password."
+      accountChanged = response.status === 409;
+      loginFeedback.textContent = accountChanged ? "Account status changed. Try again."
+        : response.status === 401 ? (authFormUsername ? "Incorrect username or password." : "Incorrect password.")
         : response.status === 429 ? "Too many attempts. Wait a minute and try again."
+        : creating && response.status === 400 ? "Check the display name, username, and password, then try again."
+        : creating ? "Could not set up the account. Try again."
         : "Could not sign in. Check the HTTPS address and try again.";
       loginPassword.select();
       return;
+    }
+    if (creating) {
+      setupRequired = false;
+      usernameRequired = true;
     }
     setAdmin(true);
     loginScreen.close();
   } catch {
     loginFeedback.textContent = "Could not reach the server. Try again.";
   } finally {
-    authBusy = loginSubmit.disabled = false;
+    authBusy = false;
+    if (accountChanged) {
+      loginForm.reset();
+      await loadAuth();
+      if (loginScreen.open && !signedIn) showAuthForm().focus();
+      if (loginScreen.open && signedIn) loginScreen.close();
+    } else {
+      loginSubmit.disabled = false;
+    }
     syncEditorControls();
     if (signedIn) logoutButton.focus({ preventScroll: true });
   }

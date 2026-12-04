@@ -598,7 +598,7 @@ footer {
   margin: 16px 0 6px;
 }
 
-.login-form input[type="password"] {
+.login-form input:is([type="text"], [type="password"]) {
   width: 100%;
   padding: 10px;
   border: 1px solid var(--line);
