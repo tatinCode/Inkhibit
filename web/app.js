@@ -49,6 +49,12 @@ const loginFeedback = document.querySelector("#login-feedback");
 const authFeedback = document.querySelector("#auth-feedback");
 const adminControls = [...document.querySelectorAll("[data-admin]")];
 const logoutButton = document.querySelector("#logout");
+const mainView = document.querySelector("main");
+const confirmPin = document.querySelector("#confirm-pin");
+const confirmPinField = document.querySelector("#confirm-pin-field");
+const loginPasswordLabel = document.querySelector("#login-password-label");
+const rememberMeField = document.querySelector("#remember-me-field");
+const loginCancel = document.querySelector("#login-cancel");
 const addButton = document.querySelector("#add-to-gallery");
 const collectionGrid = document.querySelector("#collection-grid");
 const collectionCount = document.querySelector("#collection-count");
@@ -133,6 +139,9 @@ let previewReady = false;
 let albumAction = null;
 let albumReady = false;
 let signedIn = false;
+let pinMode = false;
+let pinToken = null;
+let authChecked = false;
 let sessionVersion = 0;
 let selectedArtworkId = null;
 let pendingDeleteId = null;
@@ -240,16 +249,85 @@ async function albumRequest(url, options = {}) {
   const modifying = options.method && options.method !== "GET";
   const headers = new Headers(options.headers);
   if (modifying) headers.set("X-Inkhibit-Admin", "1");
+  const token = pinToken;
+  if (token) headers.set("Authorization", `Bearer ${token}`);
   const response = await fetch(url, {
     cache: "no-store", signal: AbortSignal.timeout(15000), ...options, headers,
+    credentials: pinMode ? "omit" : "same-origin",
   });
-  if (modifying && !url.startsWith("/api/auth/") && response.status === 401) {
+  if (pinMode && token !== pinToken) throw new Error("The frame is locked.");
+  if (token && response.status === 401 && !url.startsWith("/api/auth")) {
+    lockPin("Session expired. Enter your PIN to unlock.");
+    throw new Error("The frame is locked.");
+  }
+  if (!pinMode && modifying && !url.startsWith("/api/auth/") && response.status === 401) {
     ++authVersion;
     setAdmin(false);
     authFeedback.textContent = "Your session expired. Sign in to make changes.";
     throw new Error("Sign in again to make changes.");
   }
   return response;
+}
+
+// Protected image bytes use the same header as other reads. Do not put a
+// token in image URLs. Fetch thumbnails only as they approach the viewport.
+const protectedImages = new Map();
+const imageObserver = new IntersectionObserver((entries) => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    imageObserver.unobserve(entry.target);
+    const source = protectedImages.get(entry.target);
+    if (source) void loadProtectedImage(entry.target, source);
+  }
+}, { rootMargin: "200px" });
+
+function clearArtworkImage(image) {
+  const source = protectedImages.get(image);
+  if (source) {
+    imageObserver.unobserve(image);
+    source.abort.abort();
+    if (source.objectUrl) URL.revokeObjectURL(source.objectUrl);
+    protectedImages.delete(image);
+  }
+  image.removeAttribute("src");
+}
+
+function setArtworkImage(image, url, lazy = false) {
+  if (!pinMode) {
+    if (url) image.src = url;
+    else image.removeAttribute("src");
+    return;
+  }
+  clearArtworkImage(image);
+  if (!url || !pinToken) return;
+  const source = { url, abort: new AbortController(), objectUrl: null };
+  protectedImages.set(image, source);
+  if (lazy) imageObserver.observe(image);
+  else void loadProtectedImage(image, source);
+}
+
+async function loadProtectedImage(image, source) {
+  try {
+    const response = await albumRequest(source.url, {
+      signal: AbortSignal.any([source.abort.signal, AbortSignal.timeout(15000)]),
+    });
+    if (!response.ok) throw new Error("Could not load artwork.");
+    const blob = await response.blob();
+    if (protectedImages.get(image) !== source) return;
+    source.objectUrl = URL.createObjectURL(blob);
+    image.src = source.objectUrl;
+  } catch {
+    if (protectedImages.get(image) === source) image.dispatchEvent(new Event("error"));
+  }
+}
+
+function artworkImageUrl(image) {
+  return pinMode ? protectedImages.get(image)?.url ?? null : image.getAttribute("src");
+}
+
+function clearArtworkImagesWithin(container) {
+  if (!pinMode) return;
+  for (const image of container.querySelectorAll("img")) clearArtworkImage(image);
 }
 
 function showView({ focus = false } = {}) {
@@ -330,16 +408,16 @@ function renderFrame() {
   syncSignOut();
   const status = frameStatus;
   const previewUrl = isAlbumId(status?.displayed) ? albumArtwork(status.displayed).url : null;
-  if (framePreview.getAttribute("src") !== previewUrl) {
+  if (artworkImageUrl(framePreview) !== previewUrl) {
     framePreview.hidden = true;
     framePreviewEmpty.hidden = false;
     framePreviewEmpty.querySelector("p").textContent = previewUrl
       ? "Loading frame preview…" : "No frame preview available.";
     if (previewUrl) {
       framePreview.alt = `Artwork ${status.displayed} · last shown on the frame`;
-      framePreview.src = previewUrl;
+      setArtworkImage(framePreview, previewUrl);
     } else {
-      framePreview.removeAttribute("src");
+      clearArtworkImage(framePreview);
       framePreview.alt = "";
     }
   }
@@ -385,7 +463,7 @@ function renderFrame() {
 }
 
 async function loadFrame() {
-  if (frameReading || frameSending) return;
+  if (!authChecked || (pinMode && !pinToken) || frameReading || frameSending) return;
   const version = frameRequestVersion;
   const stale = () => version !== frameRequestVersion;
   frameReading = true;
@@ -532,7 +610,8 @@ function albumError(response, action) {
 }
 
 async function loadAlbum() {
-  if (albumAction !== null) return;
+  if (!authChecked || (pinMode && !pinToken) || albumAction !== null) return;
+  const requestToken = pinToken;
   albumAction = "load";
   setGalleryFeedback("Loading the album…");
   syncEditorControls();
@@ -545,6 +624,7 @@ async function loadAlbum() {
       throw new Error("The server returned an invalid album list.");
     }
     const order = await loadFrameOrder();
+    if (pinMode && requestToken !== pinToken) return;
     frameOrder = order;
     const rank = new Map((order ?? []).map((id, index) => [id, index]));
     const known = new Set(ids);
@@ -556,19 +636,22 @@ async function loadAlbum() {
     collection.length = 0;
     for (const id of sorted) collection.push(albumArtwork(id));
     if (!ids.includes(selectedArtworkId)) selectedArtworkId = sorted[0] ?? null;
-    if (collectionPreview.complete && !collectionPreview.naturalWidth) {
-      collectionPreview.removeAttribute("src");
+    if (artworkImageUrl(collectionPreview) && collectionPreview.complete && !collectionPreview.naturalWidth) {
+      clearArtworkImage(collectionPreview);
     }
     albumReady = true;
     setGalleryFeedback("Album loaded.");
   } catch (error) {
+    if (pinMode && requestToken !== pinToken) return;
     albumReady = false;
     setGalleryFeedback(error instanceof TypeError || error.name === "TimeoutError"
       ? "Could not reach the album. Use Refresh album to try again."
       : error.message, true);
   } finally {
-    albumAction = null;
-    renderCollection();
+    if (!pinMode || requestToken === pinToken) {
+      albumAction = null;
+      renderCollection();
+    }
   }
 }
 
@@ -990,12 +1073,42 @@ function setAdmin(value) {
     }
   }
   for (const control of adminControls) control.hidden = !signedIn;
-  loginButton.textContent = setupRequired ? "Set up account" : "Sign in";
+  mainView.hidden = viewNav.hidden = !authChecked || (pinMode && !signedIn);
+  loginButton.textContent = pinMode ? (setupRequired ? "Set up PIN" : "Unlock Inkhibit")
+    : setupRequired ? "Set up account" : "Sign in";
   loginButton.hidden = signedIn;
+  logoutButton.textContent = pinMode ? "Lock" : "Sign out";
   logoutButton.hidden = !signedIn;
   showView();
   syncEditorControls();
   renderFrame();
+}
+
+function openPinPrompt(message = "") {
+  if (loginScreen.open) return;
+  loginForm.reset();
+  loginFeedback.textContent = message;
+  const field = showAuthForm();
+  loginScreen.showModal();
+  field.focus();
+}
+
+function lockPin(message = "") {
+  ++authVersion;
+  ++frameRequestVersion;
+  pinToken = null;
+  frameStatus = null;
+  frameIntervalInitialized = false;
+  for (const image of protectedImages.keys()) clearArtworkImage(image);
+  pauseSlideshow();
+  collection.length = 0;
+  selectedArtworkId = null;
+  collectionPage = 1;
+  albumReady = false;
+  if (albumAction === "load") albumAction = null;
+  setAdmin(false);
+  renderCollection();
+  openPinPrompt(message);
 }
 
 async function loadAuth() {
@@ -1006,11 +1119,23 @@ async function loadAuth() {
     if (!response.ok) return;
     const data = await response.json();
     if (version !== authVersion) return;
+    const firstCheck = !authChecked;
+    authChecked = true;
+    pinMode = data.mode === "pin";
     authAvailable = data.available === true;
     setupRequired = authAvailable && data.setupRequired === true;
     usernameRequired = authAvailable && data.usernameRequired === true;
     const expired = signedIn && data.signedIn !== true;
+    if (pinMode && expired) {
+      lockPin("Session expired. Enter your PIN to unlock.");
+      return;
+    }
     setAdmin(data.signedIn === true);
+    if (firstCheck && pinMode && !signedIn) openPinPrompt();
+    if (firstCheck && (!pinMode || signedIn)) {
+      void loadAlbum();
+      void loadFrame();
+    }
     if (expired) authFeedback.textContent = "Your session expired. Sign in to make changes.";
   } catch {
     // Keep the last known status on a temporary connection failure.
@@ -1019,19 +1144,30 @@ async function loadAuth() {
 
 function showAuthForm() {
   authFormSetup = setupRequired;
-  authFormUsername = setupRequired || usernameRequired;
-  const label = authFormSetup ? "Set up account" : "Sign in";
+  authFormUsername = !pinMode && (setupRequired || usernameRequired);
+  const label = pinMode ? (authFormSetup ? "Set up PIN" : "Unlock Inkhibit")
+    : authFormSetup ? "Set up account" : "Sign in";
   loginTitle.textContent = loginSubmit.textContent = label;
-  setupNameField.hidden = setupPasswordHelp.hidden = !setupRequired;
-  setupName.disabled = !setupRequired;
-  setupName.required = setupRequired;
+  setupNameField.hidden = pinMode || !setupRequired;
+  setupName.disabled = setupNameField.hidden;
+  setupName.required = !setupName.disabled;
+  setupPasswordHelp.hidden = !setupRequired;
+  setupPasswordHelp.textContent = pinMode ? "Choose a PIN of 6–12 digits." : "Use at least 12 characters.";
+  confirmPinField.hidden = !pinMode || !setupRequired;
+  confirmPin.disabled = confirmPinField.hidden;
+  confirmPin.required = !confirmPin.disabled;
+  loginCancel.hidden = rememberMeField.hidden = pinMode;
   loginUsernameField.hidden = !authFormUsername;
   loginUsername.disabled = !authFormUsername;
   loginUsername.required = authFormUsername;
   loginPassword.autocomplete = setupRequired ? "new-password" : "current-password";
-  loginPassword.minLength = setupRequired ? 12 : 1;
+  loginPasswordLabel.textContent = pinMode ? "PIN" : "Password";
+  loginPassword.inputMode = pinMode ? "numeric" : "text";
+  loginPassword.pattern = pinMode ? "[0-9]{6,12}" : ".*";
+  loginPassword.maxLength = pinMode ? 12 : 1024;
+  loginPassword.minLength = pinMode ? 6 : setupRequired ? 12 : 1;
   loginSubmit.disabled = !authAvailable;
-  return authFormSetup ? setupName : authFormUsername ? loginUsername : loginPassword;
+  return pinMode ? loginPassword : authFormSetup ? setupName : authFormUsername ? loginUsername : loginPassword;
 }
 
 loginButton.addEventListener("click", async () => {
@@ -1048,24 +1184,31 @@ loginButton.addEventListener("click", async () => {
   if (signedIn) { loginScreen.close(); return; }
   const field = showAuthForm();
   if (field !== firstField) field.focus();
-  loginFeedback.textContent = authAvailable ? "" : "Admin access is available only on the configured HTTPS address.";
+  loginFeedback.textContent = !authChecked ? "Could not reach the server. Reload and try again."
+    : authAvailable ? "" : "Admin access is available only on the configured HTTPS address.";
 });
 
 document.querySelector("#login-cancel").addEventListener("click", () => {
   if (!authBusy) loginScreen.close();
 });
 loginScreen.addEventListener("cancel", (event) => {
-  if (authBusy) event.preventDefault();
+  if (authBusy || pinMode) event.preventDefault();
 });
 loginScreen.addEventListener("close", () => loginForm.reset());
 
 loginForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!authAvailable || authBusy) return;
+  if (pinMode && authFormSetup && loginPassword.value !== confirmPin.value) {
+    loginFeedback.textContent = "PINs don't match.";
+    confirmPin.focus();
+    return;
+  }
   authBusy = loginSubmit.disabled = true;
   ++authVersion;
   const creating = authFormSetup;
-  loginFeedback.textContent = creating ? "Setting up account…" : "Signing in…";
+  loginFeedback.textContent = pinMode ? (creating ? "Setting up PIN…" : "Unlocking…")
+    : creating ? "Setting up account…" : "Signing in…";
   const fields = [rememberMe.checked ? "1" : "0"];
   if (authFormUsername) fields.push(loginUsername.value);
   if (creating) fields.push(setupName.value.trim());
@@ -1074,18 +1217,24 @@ loginForm.addEventListener("submit", async (event) => {
   try {
     const response = await albumRequest(creating ? "/api/auth/setup" : "/api/auth/login", {
       method: "POST", headers: { "Content-Type": "text/plain" },
-      body: fields.join("\n"),
+      body: pinMode ? loginPassword.value : fields.join("\n"),
     });
-    if (response.status !== 204) {
+    if (response.status !== (pinMode ? 200 : 204)) {
       accountChanged = response.status === 409;
-      loginFeedback.textContent = accountChanged ? "Account status changed. Try again."
-        : response.status === 401 ? (authFormUsername ? "Incorrect username or password." : "Incorrect password.")
+      loginFeedback.textContent = accountChanged ? (pinMode ? "PIN setup status changed. Try again." : "Account status changed. Try again.")
+        : response.status === 401 ? (pinMode ? "Incorrect PIN." : authFormUsername ? "Incorrect username or password." : "Incorrect password.")
         : response.status === 429 ? "Too many attempts. Wait a minute and try again."
+        : pinMode ? "Could not unlock Inkhibit. Check the PIN and try again."
         : creating && response.status === 400 ? "Check the display name, username, and password, then try again."
         : creating ? "Could not set up the account. Try again."
         : "Could not sign in. Check the HTTPS address and try again.";
       loginPassword.select();
       return;
+    }
+    if (pinMode) {
+      const { token } = await response.json();
+      if (typeof token !== "string" || !/^[0-9a-f]{64}$/.test(token)) throw new Error("Invalid session");
+      pinToken = token;
     }
     if (creating) {
       setupRequired = false;
@@ -1093,6 +1242,10 @@ loginForm.addEventListener("submit", async (event) => {
     }
     setAdmin(true);
     loginScreen.close();
+    if (pinMode) {
+      void loadAlbum();
+      void loadFrame();
+    }
   } catch {
     loginFeedback.textContent = "Could not reach the server. Try again.";
   } finally {
@@ -1112,6 +1265,11 @@ loginForm.addEventListener("submit", async (event) => {
 
 logoutButton.addEventListener("click", async () => {
   if (logoutButton.disabled) return;
+  if (pinMode) {
+    void albumRequest("/api/auth/logout", { method: "POST" }).catch(() => {});
+    lockPin();
+    return;
+  }
   authBusy = true;
   ++authVersion;
   syncEditorControls();
@@ -1165,14 +1323,14 @@ function updateSelection() {
 
   if (selected) {
     // Avoid reloading the same image during unrelated gallery changes.
-    if (collectionPreview.getAttribute("src") !== selected.url) {
-      collectionPreview.src = selected.url;
+    if (artworkImageUrl(collectionPreview) !== selected.url) {
+      setArtworkImage(collectionPreview, selected.url);
     }
     collectionPreview.alt = `Six-color preview of ${selected.name}`;
     collectionName.textContent = selected.name;
     collectionDetails.textContent = "Saved to the album · Browser preview";
   } else {
-    collectionPreview.removeAttribute("src");
+    clearArtworkImage(collectionPreview);
     collectionPreview.alt = "";
     collectionName.textContent = "A space for something beautiful";
     collectionDetails.textContent = albumReady
@@ -1189,7 +1347,7 @@ function updateSelection() {
 }
 
 collectionPreview.addEventListener("error", () => {
-  if (collectionPreview.hasAttribute("src")) {
+  if (artworkImageUrl(collectionPreview)) {
     collectionDetails.textContent = "Could not load this preview. Refresh the album to check whether it is still available.";
   }
 });
@@ -1334,7 +1492,7 @@ pageJumpForm.addEventListener("submit", (event) => {
 function renderThumbnail(artwork, thumbnail) {
   thumbnail.className = "artwork-pick";
   const image = document.createElement("img");
-  image.src = artwork.url;
+  setArtworkImage(image, artwork.url, true);
   image.alt = "";
   image.loading = "lazy";
   image.width = WIDTH;
@@ -1352,6 +1510,7 @@ function renderCollection() {
   collectionPage = Math.max(1, Math.min(collectionPage, collectionPageCount()));
   collectionCount.textContent = `${collection.length} artwork${collection.length === 1 ? "" : "s"}`;
   collectionListEmpty.hidden = !albumReady || collection.length > 0;
+  clearArtworkImagesWithin(collectionGrid);
   collectionGrid.replaceChildren();
 
   const start = (collectionPage - 1) * ARTWORKS_PER_PAGE;
@@ -1420,7 +1579,11 @@ deleteDialog.addEventListener("close", async () => {
     const draftIndex = reorderDraft?.indexOf(id) ?? -1;
     if (draftIndex !== -1) {
       reorderDraft.splice(draftIndex, 1);
-      reorderItem(id)?.remove();
+      const removedItem = reorderItem(id);
+      if (removedItem) {
+        clearArtworkImagesWithin(removedItem);
+        removedItem.remove();
+      }
       reorderRemoved = true;
       if (reorderDraft.length === 0) {
         leaveReorder();
@@ -1589,6 +1752,7 @@ function renderReorderList() {
     return item;
   });
   reorderList.classList.toggle("remove-only", !reorderMovable);
+  clearArtworkImagesWithin(reorderList);
   reorderList.replaceChildren(...items);
   updateReorderItems();
   syncEditorControls();
@@ -1816,6 +1980,7 @@ function leaveReorder() {
   endReorderDrag();
   reorderDraft = null;
   reorderRemoved = false;
+  clearArtworkImagesWithin(reorderList);
   reorderList.replaceChildren();
   renderCollection();
 }
@@ -1935,8 +2100,12 @@ showView();
 renderCollection();
 loginForm.inert = false;
 void loadAuth();
-void loadAlbum();
-void loadFrame();
 window.setInterval(loadFrame, 5000);
 window.setInterval(loadAuth, 30000);
 window.addEventListener("focus", loadAuth);
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted && pinMode && pinToken) {
+    void albumRequest("/api/auth/logout", { method: "POST" }).catch(() => {});
+    lockPin();
+  }
+});

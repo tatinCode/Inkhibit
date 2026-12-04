@@ -50,4 +50,9 @@ trap - EXIT
 systemctl daemon-reload
 
 printf '%s\n' "Installed $release. Saved data was not changed." \
-    "On a trusted LAN, start Inkhibit with: sudo systemctl enable --now inkhibit"
+    "On a trusted LAN, start Inkhibit with: sudo systemctl enable --now inkhibit" \
+    "Open http://$(hostname -s).local:8080/ and choose Set up PIN on the first visit."
+
+if [[ -n $(systemctl show --property=DropInPaths --value inkhibit.service) ]]; then
+    printf '%s\n' "Existing systemd overrides were kept. They may override the new PIN-mode defaults."
+fi

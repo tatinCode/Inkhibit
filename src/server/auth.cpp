@@ -8,6 +8,8 @@
 #include <stdexcept>
 #include <string_view>
 #include <vector>
+#include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -152,6 +154,32 @@ bool hex_token(std::string_view token) {
     return token.size() == token_size * 2 && token.find_first_not_of("0123456789abcdef") == token.npos;
 }
 
+std::string digest_token(std::string_view token) {
+    unsigned char digest[token_size];
+    crypto_generichash(digest, sizeof digest,
+        reinterpret_cast<const unsigned char*>(token.data()), token.size(), nullptr, 0);
+    return encode(digest, sizeof digest);
+}
+
+int lock_auth_directory(const fs::path& directory) {
+    private_directory(directory);
+    const int fd = open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) throw std::runtime_error("Could not open the PIN directory");
+    if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        close(fd);
+        throw std::runtime_error("Stop the running Inkhibit service before resetting the PIN");
+    }
+    return fd;
+}
+
+bool pin_write(const httplib::Request& request) {
+    if (request.get_header_value_count("Host") != 1) return false;
+    const auto host = request.get_header_value("Host");
+    return header_is(request, "X-Inkhibit-Admin", "1")
+        && (header_is(request, "Origin", "http://" + host)
+            || header_is(request, "Origin", "https://" + host));
+}
+
 void no_store(httplib::Response& response) {
     response.set_header("Cache-Control", "no-store");
 }
@@ -178,6 +206,8 @@ AdminAuth::AdminAuth(fs::path directory, std::string origin)
     }
     authority_ = origin_.substr(8);
     private_directory(directory_);
+    if (private_file_exists(directory_ / "pin"))
+        throw std::runtime_error("This directory uses PIN authentication; start with --pin-dir");
     if (const auto account = read_account(directory_ / "account")) {
         username_ = account->username;
         password_hash_ = account->hash;
@@ -191,6 +221,8 @@ AdminAuth::AdminAuth(fs::path directory, std::string origin)
 void AdminAuth::set_password(const fs::path& directory) {
     init_crypto();
     private_directory(directory);
+    if (private_file_exists(directory / "pin"))
+        throw std::runtime_error("This directory uses PIN authentication; use --reset-pin instead");
     auto account = read_account(directory / "account");
     auto password = read_secret("New admin password (at least 12 characters): ");
     auto confirmation = read_secret("Confirm admin password: ");
@@ -404,6 +436,126 @@ void AdminAuth::add_routes(httplib::Server& server) {
             fs::remove(directory_ / digest);
         }
         set_cookie(response, "", "; Max-Age=0");
+        response.status = 204;
+    });
+}
+
+PinAuth::PinAuth(fs::path directory)
+    : directory_(std::move(directory)), lock_fd_(lock_auth_directory(directory_)) {
+    try {
+        init_crypto();
+        if (private_file_exists(directory_ / "pin")) {
+            std::ifstream input(directory_ / "pin");
+            if (!std::getline(input, hash_) || !valid_hash(hash_))
+                throw std::runtime_error("Invalid PIN hash; use --reset-pin locally");
+        } else if (private_file_exists(directory_ / "account") || private_file_exists(directory_ / "password")) {
+            throw std::runtime_error("Existing HTTPS credentials; keep the previous auth configuration or explicitly reset authentication locally");
+        }
+    } catch (...) {
+        close(lock_fd_);
+        throw;
+    }
+}
+
+PinAuth::~PinAuth() {
+    close(lock_fd_);
+}
+
+void PinAuth::reset(const fs::path& directory) {
+    // Do not remove legacy HTTPS credentials or any unrelated state.
+    const int fd = lock_auth_directory(directory);
+    try {
+        if (private_file_exists(directory / "account") || private_file_exists(directory / "password"))
+            throw std::runtime_error("This directory has HTTPS credentials; no PIN was reset");
+        fs::remove(directory / "pin");
+    } catch (...) {
+        close(fd);
+        throw;
+    }
+    close(fd);
+}
+
+PinAuth::Sessions::iterator PinAuth::session(const httplib::Request& request) {
+    if (request.get_header_value_count("Authorization") != 1) return sessions_.end();
+    const auto header = request.get_header_value("Authorization");
+    constexpr std::string_view prefix = "Bearer ";
+    if (header.compare(0, prefix.size(), prefix) != 0) return sessions_.end();
+    const auto token = std::string_view(header).substr(prefix.size());
+    if (!hex_token(token)) return sessions_.end();
+    const auto found = sessions_.find(digest_token(token));
+    if (found != sessions_.end() && found->second <= Clock::now()) {
+        sessions_.erase(found);
+        return sessions_.end();
+    }
+    return found;
+}
+
+bool PinAuth::authorize(const httplib::Request& request, httplib::Response& response, bool write) {
+    no_store(response);
+    if (write && !pin_write(request)) { response.status = 403; return false; }
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (session(request) == sessions_.end()) { response.status = 401; return false; }
+    return true;
+}
+
+void PinAuth::unlock(const httplib::Request& request, httplib::Response& response, bool setup) {
+    const auto& pin = request.body;
+    if (pin.size() < 6 || pin.size() > 12 || pin.find_first_not_of("0123456789") != pin.npos) {
+        response.status = 400;
+        return;
+    }
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (setup != hash_.empty()) { response.status = 409; return; }
+    const auto now = Clock::now();
+    if (setup) {
+        auto hash = hash_password(pin);
+        if (!write_private(directory_ / "pin", hash + '\n', true)) { response.status = 409; return; }
+        hash_ = std::move(hash);
+    } else {
+        if (failures_ >= 5) {
+            if (now < retry_at_) {
+                response.set_header("Retry-After", "60");
+                response.status = 429;
+                return;
+            }
+            failures_ = 0;
+        }
+        if (crypto_pwhash_str_verify(hash_.c_str(), pin.data(), pin.size()) != 0) {
+            if (++failures_ == 5) retry_at_ = Clock::now() + 1min;
+            response.status = 401;
+            return;
+        }
+        failures_ = 0;
+    }
+    for (auto it = sessions_.begin(); it != sessions_.end();) {
+        if (it->second <= now) it = sessions_.erase(it);
+        else ++it;
+    }
+    if (sessions_.size() >= max_sessions) sessions_.erase(sessions_.begin());
+    unsigned char bytes[token_size];
+    randombytes_buf(bytes, sizeof bytes);
+    const auto token = encode(bytes, sizeof bytes);
+    sessions_.emplace(digest_token(token), Clock::now() + 1h);
+    response.set_content("{\"token\":\"" + token + "\"}\n", "application/json");
+}
+
+void PinAuth::add_routes(httplib::Server& server, HostCheck valid_host) {
+    server.Get("/api/auth", [this, valid_host](const auto& request, auto& response) {
+        no_store(response);
+        if (!valid_host(request)) { response.status = 403; return; }
+        const std::lock_guard<std::mutex> lock(mutex_);
+        response.set_content(std::string("{\"mode\":\"pin\",\"available\":true,\"setupRequired\":")
+            + (hash_.empty() ? "true" : "false") + ",\"signedIn\":"
+            + (session(request) == sessions_.end() ? "false" : "true") + "}\n", "application/json");
+    });
+    server.Post(R"(/api/auth/(setup|login|logout))", [this, valid_host](const auto& request, auto& response) {
+        no_store(response);
+        if (!valid_host(request) || !pin_write(request)) { response.status = 403; return; }
+        const auto action = request.matches[1].str();
+        if (action != "logout") { unlock(request, response, action == "setup"); return; }
+        const std::lock_guard<std::mutex> lock(mutex_);
+        const auto found = session(request);
+        if (found != sessions_.end()) sessions_.erase(found);
         response.status = 204;
     });
 }

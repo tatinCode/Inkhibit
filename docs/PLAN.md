@@ -80,7 +80,7 @@ an image, refreshes the panel once, and puts it to sleep. Phase 1 is complete.
 | 2. Persistent album storage and add/list/remove API (`web-album`) | Implemented; storage and HTTP tests pass on PC and Pi. |
 | 3. Timed album rotation (`timed-rotation`) | Implemented; tests pass on PC and Pi. Upload-to-panel and single-image restart verified on the panel; a two-image timed advance is deferred until browser integration. |
 | 4. Browser gallery connected to the album API | Implemented: list, preview, upload, delete, error reporting, and LAN-hostname support. Two-image timed advance on the Pi still needs validation. |
-| 5. Rotation controls, status, authentication, systemd service | Frame controls, shuffle, manual reordering, a Pi systemd installer, and local admin sign-in implemented. Pi HTTPS and phone sign-in need validation. |
+| 5. Rotation controls, status, authentication, systemd service | Frame controls, shuffle, manual reordering, Pi systemd installer, and trusted-LAN PIN setup implemented. Phone setup on the Pi still needs validation. |
 
 The main workflow is an album stored on the Pi that rotates without a browser
 remaining open, not a one-off `POST /api/display` action. An optional "Show now"
@@ -96,8 +96,9 @@ Step 1 decisions:
   a restart can reuse the port immediately, but a second server cannot listen
   on the same port.
 - The server binds to `0.0.0.0:8080` by default and prints the mDNS hostname,
-  each IPv4 address, and `127.0.0.1`. Guest access is read-only. Admin sign-in
-  requires `--bind 127.0.0.1` behind a same-machine HTTPS reverse proxy.
+  each IPv4 address, and `127.0.0.1`. The Pi service defaults to trusted-LAN
+  PIN mode: no album or frame data until unlock, and no cookies. The optional
+  HTTPS account mode requires a loopback bind behind a same-machine proxy.
 - SIGINT and SIGTERM are blocked in every thread and received by one waiter
   thread with `sigtimedwait`, which stops the server cleanly.
 
@@ -263,11 +264,18 @@ Verify a two-image timed advance on the Pi after uploading from the browser.
 The Pi smoke test for manual reordering passed: with shuffle off, the saved
 order survived a restart and the next scheduled change followed it.
 
-Validate HTTPS and **Set up account** on the Pi from a phone. Check that the
-Frame opens for guests, the first setup unlocks admin controls and closes
-registration, and **Remember me** lasts through a service restart. Setup is
-first-come-first-served on the trusted LAN; an existing admin password keeps
-registration closed. No forced panel refresh is needed. User-initiated
+Validate **Set up PIN** from a phone on the Pi. Verify that photos and controls
+stay locked until setup or unlock, a reload prompts again, and local PIN reset
+preserves the album, rotation state, and cooldown. No forced panel refresh
+is needed.
+
+Wi-Fi provisioning comes next: if the Pi cannot connect, bring up a temporary
+setup hotspot protected by a unique per-frame Wi-Fi password. Set the PIN
+before joining the home network. Stop the hotspot only after the Wi-Fi
+connection succeeds. A later Wi-Fi failure can reopen the hotspot, but must
+not clear the existing PIN or allow unauthenticated changes to Wi-Fi settings.
+
+User-initiated
 web updates are a later step, after signed Pi releases. No public deployment
 is intended.
 

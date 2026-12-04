@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -39,6 +40,32 @@ private:
     std::mutex mutex_;
     std::unordered_map<std::string, Clock::time_point> sessions_;
     std::chrono::steady_clock::time_point retry_at_{};
+    unsigned failures_ = 0;
+};
+
+// Trusted-LAN PIN mode. Neither the browser token nor its server-side record
+// survives a restart; the only credential on disk is the PIN hash.
+class PinAuth {
+public:
+    explicit PinAuth(std::filesystem::path directory);
+    ~PinAuth();
+    static void reset(const std::filesystem::path& directory);
+    using HostCheck = std::function<bool(const httplib::Request&)>;
+    void add_routes(httplib::Server& server, HostCheck valid_host);
+    bool authorize(const httplib::Request& request, httplib::Response& response, bool write);
+
+private:
+    using Clock = std::chrono::steady_clock;
+    using Sessions = std::unordered_map<std::string, Clock::time_point>;
+    Sessions::iterator session(const httplib::Request& request);
+    void unlock(const httplib::Request& request, httplib::Response& response, bool setup);
+
+    std::filesystem::path directory_;
+    std::string hash_;
+    int lock_fd_;
+    std::mutex mutex_;
+    Sessions sessions_;
+    Clock::time_point retry_at_{};
     unsigned failures_ = 0;
 };
 

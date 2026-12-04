@@ -11,7 +11,7 @@
 <body>
   <header class="header">
       <a class="brand" href="#frame" data-view-link>Inkhibit<span>.</span></a>
-      <nav class="view-nav" aria-label="Main navigation">
+      <nav class="view-nav" aria-label="Main navigation" hidden>
         <a href="#frame" data-view-link aria-current="page">Frame</a>
         <a href="#gallery" data-view-link>Gallery</a>
         <a href="#add-photo" data-view-link data-admin hidden>Add photo</a>
@@ -22,7 +22,7 @@
       </div>
   </header>
 
-  <main>
+  <main hidden>
     <section id="frame" class="app-view" aria-labelledby="frame-title">
       <h1 id="frame-title" tabindex="-1">Your frame</h1>
       <div class="collection-layout">
@@ -286,10 +286,14 @@
           autocapitalize="none" spellcheck="false" maxlength="40" pattern="[a-zA-Z0-9._\-]{1,40}"
           title="Use letters, numbers, dots, underscores, or hyphens." disabled>
       </div>
-      <label for="login-password">Password</label>
+      <label id="login-password-label" for="login-password">Password</label>
       <input id="login-password" name="password" type="password" autocomplete="current-password" maxlength="1024" required>
+      <div id="confirm-pin-field" hidden>
+        <label for="confirm-pin">Confirm PIN</label>
+        <input id="confirm-pin" type="password" inputmode="numeric" autocomplete="new-password" maxlength="12" disabled>
+      </div>
       <p id="setup-password-help" class="preview-note" hidden>Use at least 12 characters.</p>
-      <label class="remember-me"><input id="remember-me" type="checkbox"> Remember me for 30 days</label>
+      <label id="remember-me-field" class="remember-me"><input id="remember-me" type="checkbox"> Remember me for 30 days</label>
       <p id="login-feedback" class="feedback" role="status"></p>
       <div class="dialog-actions">
         <button id="login-cancel" type="button" class="button secondary">Cancel</button>

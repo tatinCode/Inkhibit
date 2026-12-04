@@ -4,29 +4,28 @@ From the repository root, run a built server with an album directory outside
 `web/`:
 
 ```sh
-./build-tests/inkhibit-server --bind 127.0.0.1 --album-root ./build-tests/dev-album
+./build-tests/inkhibit-server --bind 127.0.0.1 --album-root ./build-tests/dev-album \
+  --pin-dir ./build-tests/dev-pin
 ```
 
 Open <http://127.0.0.1:8080>. No npm install or frontend build is needed. For
 Pi setup and LAN access, see [Serve the web gallery](../README.md#serve-the-web-gallery).
 
-Without `--album-root`, the server album is unavailable. Without configured
-HTTPS authentication, the gallery is read-only. See
-[Enable admin sign-in](../README.md#enable-admin-sign-in).
+Without `--album-root`, the server album is unavailable. The Pi installer
+configures PIN mode automatically. See
+[Set up or reset the PIN](../README.md#set-up-or-reset-the-pin).
 
 ## Try the gallery
 
-**Frame** opens first. Guests can see the current artwork and browse
-**Gallery** without signing in. Use **Set up account** the first time, then
-**Sign in** in the header to unlock
-**Add photo**, **Edit**, and frame controls. Navigation sits
+**Set up PIN** appears on the first visit. After that, enter the PIN when you
+open a new tab or reload Inkhibit. **Frame** opens after you unlock. Photos,
+**Gallery**, **Add photo**, and frame controls all require the PIN. Navigation sits
 at the bottom on phones and in the header on desktop. Switching views keeps
 your crop and gallery selection. After an upload, **View in gallery** opens
 the collection without clearing the editor.
 
-1. Set up the admin with a display name, username, and password. After setup,
-   use that username and password to sign in. Check **Remember me** to stay
-   signed in on that browser for 30 days.
+1. Set and confirm a PIN of 6–12 digits. Enter it once per visit, not for each
+   action. There is no remembered login in PIN mode.
 2. Choose or drop a JPG/PNG in the artwork editor (up to 20 MB and 24 megapixels).
 3. Adjust crop/fit and nearest-color/Floyd–Steinberg processing. In **Fill frame**,
    use **Zoom** (1×–4×) and drag the preview with a mouse or finger to reposition
@@ -60,10 +59,10 @@ approximate, not calibrated representations of the physical panel.
 
 ## Local deployment and previews
 
-- Admin sign-in requires the configured HTTPS address. Use Inkhibit only on a
-  trusted LAN; don't expose it to the internet.
-- Signing out clears the editor without closing the Frame or Gallery. Guest
-  browsing and the browser slideshow remain available.
+- PIN mode runs over HTTP on a trusted home LAN. Don't expose it to the
+  internet or guest Wi-Fi. The optional HTTPS account mode still allows
+  guest browsing.
+- **Lock** clears the editor and hides Frame and Gallery until you unlock again.
 - The slideshow changes only the browser preview. The Pi server manages
   [panel rotation](../README.md#timed-album-rotation) independently.
 - Image decoding is delegated to the browser. The pixel limit is checked after
@@ -92,6 +91,7 @@ example, install them outside the repository and run from the repository root:
 npm install --prefix /tmp/opencode/inkhibit-ui-tests --no-audit --no-fund playwright
 node /tmp/opencode/inkhibit-ui-tests/node_modules/playwright/cli.js install chromium
 NODE_PATH=/tmp/opencode/inkhibit-ui-tests/node_modules node web/tests/pagination.cjs
+NODE_PATH=/tmp/opencode/inkhibit-ui-tests/node_modules node web/tests/pin.cjs
 ```
 
 The test starts its own local server with mock auth, album, and frame APIs. It
@@ -99,3 +99,5 @@ covers guest browsing, first-run setup, sign-in and expiry, frame controls, list
 deletion, API errors, large IDs, pagination, browser slideshow
 playback, and mobile layouts. It never contacts physical hardware. To use an
 existing Chromium binary, set `INKHIBIT_CHROMIUM` to its path.
+`pin.cjs` starts the real hardware-free server in `build-tests/` and checks
+setup, protected image loading, tab isolation, reload, and lock.

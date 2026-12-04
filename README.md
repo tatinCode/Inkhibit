@@ -237,9 +237,9 @@ Options:
 | `--web-root DIR` | `web` | Directory to serve. Relative paths are resolved from the current directory. |
 | `--album-root DIR` | Disabled | Enable the persistent album API using this directory, which must be outside the web root. On hardware builds, also rotates the album on the panel. |
 
-**The server is reachable by every device on your network and is read-only
-unless [admin sign-in](#enable-admin-sign-in) is configured.** Run it only on a
-network you trust, or use `--bind 127.0.0.1` to accept
+**Run Inkhibit only on a trusted home LAN.** The Pi service uses
+[PIN access](#set-up-or-reset-the-pin). A manual run without auth options
+is read-only. Use `--bind 127.0.0.1` to accept
 connections from the Pi itself only. Files are served only from inside the web
 root: `..` paths and symlinks that point outside it are refused. A second
 server cannot start on a port that is already in use.
@@ -261,8 +261,8 @@ sudo systemctl enable --now inkhibit
 sudo journalctl -u inkhibit -n 40 --no-pager
 ```
 
-The service runs as the non-root `inkhibit` account and serves the read-only
-gallery on port 8080 by default. **Enable it only on a trusted LAN.**
+The service runs as the non-root `inkhibit` account and serves the PIN-protected
+gallery on port 8080. **Enable it only on a trusted LAN.**
 Open `http://<pi-hostname>.local:8080/` or an address listed in the journal.
 If the Pi's address changes after startup, restart the service so it picks up
 the new address for the album API.
@@ -280,7 +280,7 @@ To install a new local build, build it first, then run
 cooldown wait and gives an active refresh up to five minutes to finish.
 
 On the Pi, verify that rebooting brings back the gallery and saved interval.
-After configuring admin sign-in, queue **Next** during a hardware cooldown and stop the service. The
+After unlocking, queue **Next** during a hardware cooldown and stop the service. The
 panel should stay unchanged. Use `journalctl -u inkhibit` to check for device
 permission or shutdown errors.
 
@@ -295,11 +295,46 @@ It keeps `/var/lib/inkhibit`, the `inkhibit` service account, and the source
 checkout, so a later reinstall can reuse your album, settings, and cooldown
 state.
 
+### Set up or reset the PIN
+
+On first boot, open `http://<pi-hostname>.local:8080/`, choose a PIN of 6–12
+digits, and confirm it. The first person who finishes setup claims the frame.
+Do this promptly on a network you trust. Future visits prompt for the PIN once
+per page load or tab, not once per action. Until you unlock, the server does
+not serve photos, album data, or frame status. **Lock** ends your tab's access,
+and an unlock expires after one hour. No cookies or remembered login are used.
+
+This is a guard against casual access, not network encryption. Someone who can
+intercept your HTTP traffic can copy the PIN or temporary session. Don't reuse
+a PIN from another device, expose the server to the internet, or make it
+reachable from guest Wi-Fi.
+
+If you forgot the PIN or someone set it before you, reset it from the Pi
+terminal or over SSH:
+
+```sh
+sudo systemctl stop inkhibit
+sudo -u inkhibit /opt/inkhibit/current/inkhibit-server --reset-pin /var/lib/inkhibit/auth
+sudo systemctl start inkhibit
+```
+
+Open the page again and choose a new PIN. The reset revokes access without
+erasing photos, rotation settings, or the hardware cooldown. Inkhibit stores
+an Argon2id hash in its private auth directory, not the PIN itself.
+
+For a hardware-free test, run the following and open <http://127.0.0.1:8080>:
+
+```sh
+./build-tests/inkhibit-server --bind 127.0.0.1 --album-root ./build-tests/dev-album \
+  --pin-dir ./build-tests/dev-pin
+```
+
 ### Enable admin sign-in
 
-Everyone on the trusted LAN can see the Frame and browse the Gallery without
-signing in. One local admin account unlocks uploads, removals, reordering, and
-frame controls.
+The earlier HTTPS account mode remains available as an alternative. It
+allows guests to view the Frame and Gallery, with admin sign-in for writes.
+An existing systemd override for HTTPS stays in place when upgrading. PIN mode
+does not silently replace an existing HTTPS password or account.
 
 1. Use `sudo systemctl edit inkhibit` to bind the backend to loopback and set
    the exact HTTPS address you will open in the browser:
@@ -380,8 +415,11 @@ rejects the web root itself and album directories beneath it, including through
 symlinks. Do not place a static `api/` directory inside the web root, because
 static GET files are checked before API handlers.
 
-**Guest access is read-only.** All writes require an admin session over the
-configured HTTPS origin. There is no album quota. The bind address is not
+In PIN mode, all album and frame reads and writes require a valid
+`Authorization: Bearer …` header returned by PIN setup or login. The server
+does not accept a cookie or query parameter in its place. In optional HTTPS
+account mode, guest reads remain available and changes require an admin session.
+There is no album quota. The bind address is not
 restricted when only `--album-root` is supplied; use
 `--bind 127.0.0.1` for local testing and do not expose this API to the internet.
 Open an address printed by the server, such as `http://bippy.local:8080/`,

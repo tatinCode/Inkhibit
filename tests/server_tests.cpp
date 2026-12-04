@@ -1000,6 +1000,103 @@ void test_account_setup()
     }
 }
 
+void test_pin_auth()
+{
+    Site site;
+    const auto album = site.directory.path / "album";
+    const auto auth = site.directory.path / "auth";
+    const auto start = [&] {
+        return start_server_process(site.web, site.directory.path / "server.log",
+            {"--bind", "127.0.0.1", "--album-root", album.string(), "--pin-dir", auth.string()});
+    };
+    const auto action_headers = [](int port) -> httplib::Headers {
+        return {{"Origin", "http://127.0.0.1:" + std::to_string(port)}, {"X-Inkhibit-Admin", "1"}};
+    };
+    const auto session_header = [](const httplib::Result& response) {
+        REQUIRE(response && response->status == 200);
+        REQUIRE(!response->has_header("Set-Cookie"));
+        REQUIRE(response->get_header_value("Cache-Control") == "no-store");
+        REQUIRE(response->body.find("{\"token\":\"") == 0);
+        const auto token = response->body.substr(10, 64);
+        REQUIRE(token.size() == 64 && token.find_first_not_of("0123456789abcdef") == token.npos);
+        return "Bearer " + token;
+    };
+    constexpr auto pin = "31415962";
+    std::string token;
+    {
+        auto process = start();
+        auto client = album_client(process.port);
+        auto headers = action_headers(process.port);
+        check_json(client.Get("/api/auth"), 200,
+            "{\"mode\":\"pin\",\"available\":true,\"setupRequired\":true,\"signedIn\":false}\n");
+        for (const auto* path : {"/api/album", "/api/album/1", "/api/frame", "/api/frame/order"}) {
+            check_response(client.Get(path), 401, "");
+            const auto head = client.Head(path);
+            REQUIRE(head && head->status == 401);
+        }
+        check_response(client.Post("/api/album", headers, png_body(), "image/png"), 401, "");
+        auto other_origin = headers;
+        other_origin.erase("Origin");
+        other_origin.emplace("Origin", "http://other.test");
+        check_response(client.Post("/api/auth/setup", other_origin, pin, "text/plain"), 403, "");
+        auto wrong_host = other_origin;
+        wrong_host.emplace("Host", "other.test");
+        check_response(client.Post("/api/auth/setup", wrong_host, pin, "text/plain"), 403, "");
+        check_response(client.Post("/api/auth/setup", headers, "12345", "text/plain"), 400, "");
+        check_response(client.Post("/api/auth/setup", headers, "1234ab", "text/plain"), 400, "");
+        check_response(client.Post("/api/auth/login", headers, pin, "text/plain"), 409, "");
+
+        // Concurrent first-boot requests cannot overwrite the PIN.
+        int other_status = 0;
+        std::thread other([&] {
+            auto connection = album_client(process.port);
+            const auto response = connection.Post("/api/auth/setup", headers, pin, "text/plain");
+            if (response) other_status = response->status;
+        });
+        const auto mine = client.Post("/api/auth/setup", headers, pin, "text/plain");
+        other.join();
+        REQUIRE(mine && ((mine->status == 200 && other_status == 409)
+            || (mine->status == 409 && other_status == 200)));
+        token = mine->status == 200 ? session_header(mine)
+            : session_header(client.Post("/api/auth/login", headers, pin, "text/plain"));
+        REQUIRE(!contains(read_file(auth / "pin"), pin));
+        REQUIRE(fs::status(auth / "pin").permissions() == (fs::perms::owner_read | fs::perms::owner_write));
+        headers.emplace("Authorization", token);
+        check_json(client.Post("/api/album", headers, png_body(), "image/png"), 201, "{\"id\":\"1\"}\n");
+        check_response(client.Get("/api/album/1", headers), 200, png_body());
+        check_response(client.Get("/api/album/1"), 401, "");
+        check_response(client.Get("/api/album/1?token=" + token.substr(7)), 401, "");
+        check_response(client.Get("/api/album",
+            httplib::Headers{{"Cookie", "session=" + token.substr(7)}}), 401, "");
+        other_origin.emplace("Authorization", token);
+        check_response(client.Delete("/api/album/1", other_origin), 403, "");
+        check_response(client.Post("/api/auth/logout", headers, "", "text/plain"), 204, "");
+        check_response(client.Get("/api/album", headers), 401, "");
+        auto login_headers = action_headers(process.port);
+        token = session_header(client.Post("/api/auth/login", login_headers, pin, "text/plain"));
+        for (int i = 0; i < 5; ++i)
+            check_response(client.Post("/api/auth/login", login_headers, "999999", "text/plain"), 401, "");
+        check_response(client.Post("/api/auth/login", login_headers, pin, "text/plain"), 429, "");
+        require_exit(run_cli(site.directory, {"--reset-pin", auth.string()}), 1);
+    }
+    {
+        auto process = start();
+        auto client = album_client(process.port);
+        check_response(client.Get("/api/album", httplib::Headers{{"Authorization", token}}), 401, "");
+        auto headers = action_headers(process.port);
+        const auto new_token = session_header(client.Post("/api/auth/login", headers, pin, "text/plain"));
+        check_json(client.Get("/api/album", httplib::Headers{{"Authorization", new_token}}),
+            200, "{\"images\":[\"1\"]}\n");
+    }
+    require_exit(run_cli(site.directory, {"--reset-pin", auth.string()}), 0);
+    REQUIRE(!fs::exists(auth / "pin"));
+    REQUIRE(fs::exists(album / "1.png"));
+    auto process = start();
+    auto client = album_client(process.port);
+    check_json(client.Get("/api/auth"), 200,
+        "{\"mode\":\"pin\",\"available\":true,\"setupRequired\":true,\"signedIn\":false}\n");
+}
+
 void test_album_disabled()
 {
     Site site;
@@ -1390,6 +1487,7 @@ int main(int argc, char** argv)
             {"frame_without_display", test_frame_without_display},
             {"admin_auth", test_admin_auth},
             {"account_setup", test_account_setup},
+            {"pin_auth", test_pin_auth},
             {"album_lifecycle", test_album_lifecycle},
             {"album_read_image", test_album_read_image},
             {"album_read_ids", test_album_read_ids},
