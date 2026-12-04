@@ -500,7 +500,7 @@ bool PinAuth::authorize(const httplib::Request& request, httplib::Response& resp
 
 void PinAuth::unlock(const httplib::Request& request, httplib::Response& response, bool setup) {
     const auto& pin = request.body;
-    if (pin.size() < 6 || pin.size() > 12 || pin.find_first_not_of("0123456789") != pin.npos) {
+    if (pin.size() < 4 || pin.size() > 12 || pin.find_first_not_of("0123456789") != pin.npos) {
         response.status = 400;
         return;
     }

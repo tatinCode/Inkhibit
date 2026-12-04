@@ -24,8 +24,9 @@ at the bottom on phones and in the header on desktop. Switching views keeps
 your crop and gallery selection. After an upload, **View in gallery** opens
 the collection without clearing the editor.
 
-1. Set and confirm a PIN of 6–12 digits. Enter it once per visit, not for each
-   action. There is no remembered login in PIN mode.
+1. Use the keypad or a physical keyboard to set and confirm a PIN of 4–12
+   digits. Enter it once per visit, not for each action. There is no
+   remembered login in PIN mode.
 2. Choose or drop a JPG/PNG in the artwork editor (up to 20 MB and 24 megapixels).
 3. Adjust crop/fit and nearest-color/Floyd–Steinberg processing. In **Fill frame**,
    use **Zoom** (1×–4×) and drag the preview with a mouse or finger to reposition

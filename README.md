@@ -297,10 +297,11 @@ state.
 
 ### Set up or reset the PIN
 
-On first boot, open `http://<pi-hostname>.local:8080/`, choose a PIN of 6–12
+On first boot, open `http://<pi-hostname>.local:8080/`, choose a PIN of 4–12
 digits, and confirm it. The first person who finishes setup claims the frame.
 Do this promptly on a network you trust. Future visits prompt for the PIN once
-per page load or tab, not once per action. Until you unlock, the server does
+per page load or tab, not once per action. Use the on-screen keypad or type
+with a physical keyboard. Until you unlock, the server does
 not serve photos, album data, or frame status. **Lock** ends your tab's access,
 and an unlock expires after one hour. No cookies or remembered login are used.
 

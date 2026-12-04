@@ -22,7 +22,7 @@
       </div>
   </header>
 
-  <main hidden>
+  <main id="gallery-app" hidden>
     <section id="frame" class="app-view" aria-labelledby="frame-title">
       <h1 id="frame-title" tabindex="-1">Your frame</h1>
       <div class="collection-layout">
@@ -273,6 +273,35 @@
     <span>Inkhibit · Frontend prototype</span>
   </footer>
 
+  <main id="pin-screen" class="pin-screen" aria-labelledby="pin-title" hidden>
+    <div class="pin-card">
+      <p class="brand">Inkhibit<span>.</span></p>
+      <h1 id="pin-title">Unlock Inkhibit</h1>
+      <p id="pin-hint" class="muted">Enter your PIN to open your frame.</p>
+      <form id="pin-form" method="post" novalidate inert>
+        <label id="pin-label" for="pin-input">PIN</label>
+        <input id="pin-input" type="password" inputmode="none" autocomplete="off"
+          maxlength="12" aria-describedby="pin-hint pin-feedback" required>
+        <p id="pin-feedback" class="feedback" role="status"></p>
+        <div id="pin-keys" class="pin-keys" role="group" aria-label="PIN keypad">
+          <button type="button" class="button secondary" data-pin-key="1">1</button>
+          <button type="button" class="button secondary" data-pin-key="2">2</button>
+          <button type="button" class="button secondary" data-pin-key="3">3</button>
+          <button type="button" class="button secondary" data-pin-key="4">4</button>
+          <button type="button" class="button secondary" data-pin-key="5">5</button>
+          <button type="button" class="button secondary" data-pin-key="6">6</button>
+          <button type="button" class="button secondary" data-pin-key="7">7</button>
+          <button type="button" class="button secondary" data-pin-key="8">8</button>
+          <button type="button" class="button secondary" data-pin-key="9">9</button>
+          <button type="button" id="pin-back" class="button secondary" hidden>Back</button>
+          <button type="button" class="button secondary" data-pin-key="0">0</button>
+          <button type="button" class="button secondary" data-pin-key="Backspace" aria-label="Backspace">⌫</button>
+        </div>
+        <button type="submit" id="pin-submit" class="button primary" disabled>Unlock</button>
+      </form>
+    </div>
+  </main>
+
   <dialog id="login-screen" aria-labelledby="login-title">
     <form id="login-form" class="login-form" method="post" inert>
       <h2 id="login-title">Sign in</h2>
@@ -286,14 +315,10 @@
           autocapitalize="none" spellcheck="false" maxlength="40" pattern="[a-zA-Z0-9._\-]{1,40}"
           title="Use letters, numbers, dots, underscores, or hyphens." disabled>
       </div>
-      <label id="login-password-label" for="login-password">Password</label>
+      <label for="login-password">Password</label>
       <input id="login-password" name="password" type="password" autocomplete="current-password" maxlength="1024" required>
-      <div id="confirm-pin-field" hidden>
-        <label for="confirm-pin">Confirm PIN</label>
-        <input id="confirm-pin" type="password" inputmode="numeric" autocomplete="new-password" maxlength="12" disabled>
-      </div>
       <p id="setup-password-help" class="preview-note" hidden>Use at least 12 characters.</p>
-      <label id="remember-me-field" class="remember-me"><input id="remember-me" type="checkbox"> Remember me for 30 days</label>
+      <label class="remember-me"><input id="remember-me" type="checkbox"> Remember me for 30 days</label>
       <p id="login-feedback" class="feedback" role="status"></p>
       <div class="dialog-actions">
         <button id="login-cancel" type="button" class="button secondary">Cancel</button>

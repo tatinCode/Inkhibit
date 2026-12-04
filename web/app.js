@@ -49,12 +49,19 @@ const loginFeedback = document.querySelector("#login-feedback");
 const authFeedback = document.querySelector("#auth-feedback");
 const adminControls = [...document.querySelectorAll("[data-admin]")];
 const logoutButton = document.querySelector("#logout");
-const mainView = document.querySelector("main");
-const confirmPin = document.querySelector("#confirm-pin");
-const confirmPinField = document.querySelector("#confirm-pin-field");
-const loginPasswordLabel = document.querySelector("#login-password-label");
-const rememberMeField = document.querySelector("#remember-me-field");
-const loginCancel = document.querySelector("#login-cancel");
+const mainView = document.querySelector("#gallery-app");
+const pageHeader = document.querySelector("body > header");
+const pageFooter = document.querySelector("body > footer");
+const pinScreen = document.querySelector("#pin-screen");
+const pinTitle = document.querySelector("#pin-title");
+const pinForm = document.querySelector("#pin-form");
+const pinInput = document.querySelector("#pin-input");
+const pinLabel = document.querySelector("#pin-label");
+const pinHint = document.querySelector("#pin-hint");
+const pinFeedback = document.querySelector("#pin-feedback");
+const pinSubmit = document.querySelector("#pin-submit");
+const pinBack = document.querySelector("#pin-back");
+const pinKeys = document.querySelector("#pin-keys");
 const addButton = document.querySelector("#add-to-gallery");
 const collectionGrid = document.querySelector("#collection-grid");
 const collectionCount = document.querySelector("#collection-count");
@@ -141,6 +148,7 @@ let albumReady = false;
 let signedIn = false;
 let pinMode = false;
 let pinToken = null;
+let draftPin = null;
 let authChecked = false;
 let sessionVersion = 0;
 let selectedArtworkId = null;
@@ -1074,9 +1082,10 @@ function setAdmin(value) {
   }
   for (const control of adminControls) control.hidden = !signedIn;
   mainView.hidden = viewNav.hidden = !authChecked || (pinMode && !signedIn);
-  loginButton.textContent = pinMode ? (setupRequired ? "Set up PIN" : "Unlock Inkhibit")
-    : setupRequired ? "Set up account" : "Sign in";
-  loginButton.hidden = signedIn;
+  pinScreen.hidden = !pinMode || signedIn;
+  pageHeader.hidden = pageFooter.hidden = !pinScreen.hidden;
+  loginButton.textContent = setupRequired ? "Set up account" : "Sign in";
+  loginButton.hidden = pinMode || signedIn;
   logoutButton.textContent = pinMode ? "Lock" : "Sign out";
   logoutButton.hidden = !signedIn;
   showView();
@@ -1084,19 +1093,122 @@ function setAdmin(value) {
   renderFrame();
 }
 
-function openPinPrompt(message = "") {
-  if (loginScreen.open) return;
-  loginForm.reset();
-  loginFeedback.textContent = message;
-  const field = showAuthForm();
-  loginScreen.showModal();
-  field.focus();
+function renderPinPrompt(message = "", focus = true) {
+  const confirming = draftPin !== null;
+  pinTitle.textContent = setupRequired ? "Set up PIN" : "Unlock Inkhibit";
+  pinHint.textContent = confirming ? "Enter the same PIN again."
+    : setupRequired ? "Choose a PIN of 4–12 digits." : "Enter your PIN to open your frame.";
+  pinLabel.textContent = confirming ? "Confirm PIN" : "PIN";
+  pinSubmit.textContent = confirming ? "Set PIN" : setupRequired ? "Continue" : "Unlock";
+  pinBack.hidden = !confirming;
+  pinFeedback.textContent = message;
+  pinInput.value = "";
+  if (focus) {
+    window.scrollTo({ top: 0, behavior: "instant" });
+    pinInput.focus({ preventScroll: true });
+  }
 }
+
+function enterPinKey(key) {
+  if (authBusy) return;
+  const start = pinInput.selectionStart ?? pinInput.value.length;
+  const end = pinInput.selectionEnd ?? start;
+  const next = key === "Backspace" && start === end ? Math.max(0, start - 1) : start;
+  const text = key === "Backspace" ? "" : key;
+  if (pinInput.value.length - (end - next) + text.length > pinInput.maxLength) return;
+  pinInput.setRangeText(text, next, end, "end");
+  pinFeedback.textContent = "";
+}
+
+pinKeys.addEventListener("click", (event) => {
+  const key = event.target.closest("[data-pin-key]");
+  if (key) enterPinKey(key.dataset.pinKey);
+});
+
+pinForm.addEventListener("keydown", (event) => {
+  if (event.target === pinInput || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (/^[0-9]$/.test(event.key) || event.key === "Backspace") {
+    event.preventDefault();
+    enterPinKey(event.key);
+  }
+});
+
+pinInput.addEventListener("input", () => {
+  const cleaned = pinInput.value.replace(/[^0-9]/g, "");
+  if (pinInput.value !== cleaned) pinInput.value = cleaned;
+  pinFeedback.textContent = "";
+});
+
+pinBack.addEventListener("click", () => {
+  if (authBusy) return;
+  draftPin = null;
+  renderPinPrompt();
+});
+
+pinForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (authBusy || !pinMode || signedIn) return;
+  const pin = pinInput.value;
+  if (!/^[0-9]{4,12}$/.test(pin)) {
+    pinFeedback.textContent = "Enter 4–12 digits.";
+    pinInput.focus();
+    return;
+  }
+  if (setupRequired && draftPin === null) {
+    draftPin = pin;
+    renderPinPrompt();
+    return;
+  }
+  if (setupRequired && draftPin !== pin) {
+    renderPinPrompt("PINs don't match.");
+    return;
+  }
+
+  authBusy = pinSubmit.disabled = pinInput.readOnly = true;
+  pinKeys.inert = true;
+  ++authVersion;
+  let statusChanged = false;
+  try {
+    const response = await albumRequest(setupRequired ? "/api/auth/setup" : "/api/auth/login", {
+      method: "POST", headers: { "Content-Type": "text/plain" }, body: pin,
+    });
+    if (response.status !== 200) {
+      statusChanged = response.status === 409;
+      renderPinPrompt(statusChanged ? "PIN setup status changed. Try again."
+        : response.status === 401 ? "Incorrect PIN."
+        : response.status === 429 ? "Too many attempts. Wait a minute and try again."
+        : "Could not unlock Inkhibit. Try again.");
+      return;
+    }
+    const { token } = await response.json();
+    if (typeof token !== "string" || !/^[0-9a-f]{64}$/.test(token)) throw new Error("Invalid session");
+    pinToken = token;
+    draftPin = null;
+    pinInput.value = pinFeedback.textContent = "";
+    setupRequired = false;
+    setAdmin(true);
+    showView({ focus: true });
+    void loadAlbum();
+    void loadFrame();
+  } catch {
+    renderPinPrompt("Could not reach the server. Try again.");
+  } finally {
+    authBusy = pinInput.readOnly = pinKeys.inert = false;
+    if (statusChanged) {
+      draftPin = null;
+      await loadAuth();
+      if (pinMode && !signedIn) renderPinPrompt("PIN setup status changed. Try again.");
+    }
+    pinSubmit.disabled = false;
+    syncEditorControls();
+  }
+});
 
 function lockPin(message = "") {
   ++authVersion;
   ++frameRequestVersion;
   pinToken = null;
+  draftPin = null;
   frameStatus = null;
   frameIntervalInitialized = false;
   for (const image of protectedImages.keys()) clearArtworkImage(image);
@@ -1108,7 +1220,7 @@ function lockPin(message = "") {
   if (albumAction === "load") albumAction = null;
   setAdmin(false);
   renderCollection();
-  openPinPrompt(message);
+  renderPinPrompt(message);
 }
 
 async function loadAuth() {
@@ -1120,6 +1232,7 @@ async function loadAuth() {
     const data = await response.json();
     if (version !== authVersion) return;
     const firstCheck = !authChecked;
+    const wasSetupRequired = setupRequired;
     authChecked = true;
     pinMode = data.mode === "pin";
     authAvailable = data.available === true;
@@ -1131,7 +1244,11 @@ async function loadAuth() {
       return;
     }
     setAdmin(data.signedIn === true);
-    if (firstCheck && pinMode && !signedIn) openPinPrompt();
+    if (pinMode && !signedIn && (firstCheck || wasSetupRequired !== setupRequired)) {
+      if (loginScreen.open) loginScreen.close();
+      draftPin = null;
+      renderPinPrompt();
+    }
     if (firstCheck && (!pinMode || signedIn)) {
       void loadAlbum();
       void loadFrame();
@@ -1144,30 +1261,20 @@ async function loadAuth() {
 
 function showAuthForm() {
   authFormSetup = setupRequired;
-  authFormUsername = !pinMode && (setupRequired || usernameRequired);
-  const label = pinMode ? (authFormSetup ? "Set up PIN" : "Unlock Inkhibit")
-    : authFormSetup ? "Set up account" : "Sign in";
+  authFormUsername = setupRequired || usernameRequired;
+  const label = authFormSetup ? "Set up account" : "Sign in";
   loginTitle.textContent = loginSubmit.textContent = label;
-  setupNameField.hidden = pinMode || !setupRequired;
+  setupNameField.hidden = !setupRequired;
   setupName.disabled = setupNameField.hidden;
   setupName.required = !setupName.disabled;
   setupPasswordHelp.hidden = !setupRequired;
-  setupPasswordHelp.textContent = pinMode ? "Choose a PIN of 6–12 digits." : "Use at least 12 characters.";
-  confirmPinField.hidden = !pinMode || !setupRequired;
-  confirmPin.disabled = confirmPinField.hidden;
-  confirmPin.required = !confirmPin.disabled;
-  loginCancel.hidden = rememberMeField.hidden = pinMode;
   loginUsernameField.hidden = !authFormUsername;
   loginUsername.disabled = !authFormUsername;
   loginUsername.required = authFormUsername;
   loginPassword.autocomplete = setupRequired ? "new-password" : "current-password";
-  loginPasswordLabel.textContent = pinMode ? "PIN" : "Password";
-  loginPassword.inputMode = pinMode ? "numeric" : "text";
-  loginPassword.pattern = pinMode ? "[0-9]{6,12}" : ".*";
-  loginPassword.maxLength = pinMode ? 12 : 1024;
-  loginPassword.minLength = pinMode ? 6 : setupRequired ? 12 : 1;
+  loginPassword.minLength = setupRequired ? 12 : 1;
   loginSubmit.disabled = !authAvailable;
-  return pinMode ? loginPassword : authFormSetup ? setupName : authFormUsername ? loginUsername : loginPassword;
+  return authFormSetup ? setupName : authFormUsername ? loginUsername : loginPassword;
 }
 
 loginButton.addEventListener("click", async () => {
@@ -1192,23 +1299,17 @@ document.querySelector("#login-cancel").addEventListener("click", () => {
   if (!authBusy) loginScreen.close();
 });
 loginScreen.addEventListener("cancel", (event) => {
-  if (authBusy || pinMode) event.preventDefault();
+  if (authBusy) event.preventDefault();
 });
 loginScreen.addEventListener("close", () => loginForm.reset());
 
 loginForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (!authAvailable || authBusy) return;
-  if (pinMode && authFormSetup && loginPassword.value !== confirmPin.value) {
-    loginFeedback.textContent = "PINs don't match.";
-    confirmPin.focus();
-    return;
-  }
+  if (!authAvailable || authBusy || pinMode) return;
   authBusy = loginSubmit.disabled = true;
   ++authVersion;
   const creating = authFormSetup;
-  loginFeedback.textContent = pinMode ? (creating ? "Setting up PIN…" : "Unlocking…")
-    : creating ? "Setting up account…" : "Signing in…";
+  loginFeedback.textContent = creating ? "Setting up account…" : "Signing in…";
   const fields = [rememberMe.checked ? "1" : "0"];
   if (authFormUsername) fields.push(loginUsername.value);
   if (creating) fields.push(setupName.value.trim());
@@ -1217,24 +1318,18 @@ loginForm.addEventListener("submit", async (event) => {
   try {
     const response = await albumRequest(creating ? "/api/auth/setup" : "/api/auth/login", {
       method: "POST", headers: { "Content-Type": "text/plain" },
-      body: pinMode ? loginPassword.value : fields.join("\n"),
+      body: fields.join("\n"),
     });
-    if (response.status !== (pinMode ? 200 : 204)) {
+    if (response.status !== 204) {
       accountChanged = response.status === 409;
-      loginFeedback.textContent = accountChanged ? (pinMode ? "PIN setup status changed. Try again." : "Account status changed. Try again.")
-        : response.status === 401 ? (pinMode ? "Incorrect PIN." : authFormUsername ? "Incorrect username or password." : "Incorrect password.")
+      loginFeedback.textContent = accountChanged ? "Account status changed. Try again."
+        : response.status === 401 ? (authFormUsername ? "Incorrect username or password." : "Incorrect password.")
         : response.status === 429 ? "Too many attempts. Wait a minute and try again."
-        : pinMode ? "Could not unlock Inkhibit. Check the PIN and try again."
         : creating && response.status === 400 ? "Check the display name, username, and password, then try again."
         : creating ? "Could not set up the account. Try again."
         : "Could not sign in. Check the HTTPS address and try again.";
       loginPassword.select();
       return;
-    }
-    if (pinMode) {
-      const { token } = await response.json();
-      if (typeof token !== "string" || !/^[0-9a-f]{64}$/.test(token)) throw new Error("Invalid session");
-      pinToken = token;
     }
     if (creating) {
       setupRequired = false;
@@ -1242,10 +1337,6 @@ loginForm.addEventListener("submit", async (event) => {
     }
     setAdmin(true);
     loginScreen.close();
-    if (pinMode) {
-      void loadAlbum();
-      void loadFrame();
-    }
   } catch {
     loginFeedback.textContent = "Could not reach the server. Try again.";
   } finally {
@@ -2099,6 +2190,8 @@ async function confirmFrameOrder(ids, session) {
 showView();
 renderCollection();
 loginForm.inert = false;
+pinForm.inert = false;
+pinSubmit.disabled = false;
 void loadAuth();
 window.setInterval(loadFrame, 5000);
 window.setInterval(loadAuth, 30000);

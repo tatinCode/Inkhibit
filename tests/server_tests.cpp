@@ -1021,7 +1021,7 @@ void test_pin_auth()
         REQUIRE(token.size() == 64 && token.find_first_not_of("0123456789abcdef") == token.npos);
         return "Bearer " + token;
     };
-    constexpr auto pin = "31415962";
+    constexpr auto pin = "0314";
     std::string token;
     {
         auto process = start();
@@ -1042,7 +1042,8 @@ void test_pin_auth()
         auto wrong_host = other_origin;
         wrong_host.emplace("Host", "other.test");
         check_response(client.Post("/api/auth/setup", wrong_host, pin, "text/plain"), 403, "");
-        check_response(client.Post("/api/auth/setup", headers, "12345", "text/plain"), 400, "");
+        check_response(client.Post("/api/auth/setup", headers, "123", "text/plain"), 400, "");
+        check_response(client.Post("/api/auth/setup", headers, "1234567890123", "text/plain"), 400, "");
         check_response(client.Post("/api/auth/setup", headers, "1234ab", "text/plain"), 400, "");
         check_response(client.Post("/api/auth/login", headers, pin, "text/plain"), 409, "");
 
