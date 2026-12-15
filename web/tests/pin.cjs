@@ -36,7 +36,7 @@ async function main() {
     const pin = page.locator("#pin-input");
     const dots = page.locator("#pin-dots span");
     const filled = page.locator("#pin-dots .filled");
-    const submit = page.locator("#pin-submit");
+    const done = page.getByRole("button", { name: "Done", exact: true });
     const tapKey = (key) => page.locator(`[data-pin-key="${key}"]`).tap();
     const lock = page.getByRole("button", { name: "Lock", exact: true });
     const toLight = page.getByRole("button", { name: "Switch to light mode" });
@@ -61,19 +61,21 @@ async function main() {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
     const one = page.getByRole("button", { name: "1", exact: true });
     const keySize = await one.boundingBox();
-    assert(keySize.height >= 44);
+    assert(keySize.height >= 72);
     assert.equal(keySize.height, keySize.width);
     assert.equal(await one.evaluate((key) => getComputedStyle(key).borderRadius), "50%");
     const two = await page.getByRole("button", { name: "2", exact: true }).boundingBox();
     const zero = await page.getByRole("button", { name: "0", exact: true }).boundingBox();
     assert.equal(zero.x, two.x);
     assert(zero.y > two.y);
+    const themePosition = await toLight.boundingBox();
+    assert(themePosition.x > zero.x && themePosition.y < keySize.y);
     assert.equal(await pin.getAttribute("type"), "password");
     assert.equal(await dots.count(), 4);
     assert.equal(await filled.count(), 0);
     for (const key of ["0", "3", "1"]) await tapKey(key);
     assert.equal(await filled.count(), 3);
-    await submit.tap();
+    await done.tap();
     await page.getByText("Enter 4–12 digits.").waitFor();
     await tapKey("5");
     await tapKey("Backspace");
@@ -85,15 +87,14 @@ async function main() {
     await tapKey("Backspace");
     assert.equal(await dots.count(), 4);
     assert.equal(await filled.count(), 4);
-    await submit.tap();
+    await done.tap();
     await page.getByLabel("Confirm PIN").fill("0315");
-    await submit.tap();
     await page.getByText("PINs don't match.").waitFor();
     await page.getByRole("button", { name: "Back", exact: true }).tap();
-    await page.getByLabel("PIN", { exact: true }).fill("0314");
+    await page.getByLabel("PIN", { exact: true }).fill("03147");
     await pin.press("Enter");
-    await page.getByLabel("Confirm PIN").fill("0314");
-    await pin.press("Enter");
+    assert.equal(await dots.count(), 5);
+    await page.getByLabel("Confirm PIN").fill("03147");
     await lock.waitFor();
     assert.equal(await page.locator("#frame").isVisible(), true);
     assert.equal(await toLight.isVisible(), true);
@@ -103,6 +104,8 @@ async function main() {
     await toLight.press("Enter");
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), "light");
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+    const [themeInHeader, lockInHeader] = await Promise.all([toDark.boundingBox(), lock.boundingBox()]);
+    assert(themeInHeader.x > lockInHeader.x);
 
     // Seed one photo with the current tab session and open it through the UI.
     const upload = await page.evaluate(async () => {
@@ -138,14 +141,22 @@ async function main() {
     await page.emulateMedia({ colorScheme: "dark" });
     assert.equal(await page.evaluate(() => localStorage.getItem("inkhibit-theme")), "light");
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), "light");
+    assert.equal(await done.isVisible(), false);
+    assert.equal(await page.getByRole("button", { name: "Unlock", exact: true }).count(), 0);
+    const attempts = [];
+    page.on("request", (request) => {
+      if (request.url().endsWith("/api/auth/login")) attempts.push(request.postData()?.length);
+    });
     await pin.pressSequentially("9999");
     assert.equal(await filled.count(), 4);
     await pin.press("Enter");
+    assert.deepEqual(attempts, []);
+    await pin.press("9");
     await page.getByText("Incorrect PIN.").waitFor();
     assert.equal(await filled.count(), 0);
-    for (const key of ["0", "3", "1", "4"]) await tapKey(key);
-    await submit.tap();
+    for (const key of ["0", "3", "1", "4", "7"]) await tapKey(key);
     await page.locator("#collection-grid img[src^='blob:']").waitFor();
+    assert.deepEqual(attempts, [5, 5]);
     const wallpaper = await page.locator("#collection-grid img").first().getAttribute("src");
     const revoked = page.waitForResponse((response) => response.url().endsWith("/api/auth/logout"));
     await lock.click();

@@ -1060,6 +1060,8 @@ void test_pin_auth()
             || (mine->status == 409 && other_status == 200)));
         token = mine->status == 200 ? session_header(mine)
             : session_header(client.Post("/api/auth/login", headers, pin, "text/plain"));
+        check_json(client.Get("/api/auth"), 200,
+            "{\"mode\":\"pin\",\"available\":true,\"setupRequired\":false,\"signedIn\":false,\"pinLength\":4}\n");
         REQUIRE(!contains(read_file(auth / "pin"), pin));
         REQUIRE(fs::status(auth / "pin").permissions() == (fs::perms::owner_read | fs::perms::owner_write));
         headers.emplace("Authorization", token);
@@ -1083,12 +1085,30 @@ void test_pin_auth()
     {
         auto process = start();
         auto client = album_client(process.port);
+        check_json(client.Get("/api/auth"), 200,
+            "{\"mode\":\"pin\",\"available\":true,\"setupRequired\":false,\"signedIn\":false,\"pinLength\":4}\n");
         check_response(client.Get("/api/album", httplib::Headers{{"Authorization", token}}), 401, "");
         auto headers = action_headers(process.port);
         const auto new_token = session_header(client.Post("/api/auth/login", headers, pin, "text/plain"));
         check_json(client.Get("/api/album", httplib::Headers{{"Authorization", new_token}}),
             200, "{\"images\":[\"1\"]}\n");
     }
+    // Simulate the original hash-only PIN file; only a verified PIN learns its length.
+    const auto record = read_file(auth / "pin");
+    write_file(auth / "pin", record.substr(0, record.find('\n') + 1));
+    {
+        auto process = start();
+        auto client = album_client(process.port);
+        const auto unknown = "{\"mode\":\"pin\",\"available\":true,\"setupRequired\":false,\"signedIn\":false}\n";
+        check_json(client.Get("/api/auth"), 200, unknown);
+        auto headers = action_headers(process.port);
+        check_response(client.Post("/api/auth/login", headers, "99999", "text/plain"), 401, "");
+        check_json(client.Get("/api/auth"), 200, unknown);
+        session_header(client.Post("/api/auth/login", headers, pin, "text/plain"));
+        check_json(client.Get("/api/auth"), 200,
+            "{\"mode\":\"pin\",\"available\":true,\"setupRequired\":false,\"signedIn\":false,\"pinLength\":4}\n");
+    }
+    REQUIRE(read_file(auth / "pin") == record);
     require_exit(run_cli(site.directory, {"--reset-pin", auth.string()}), 0);
     REQUIRE(!fs::exists(auth / "pin"));
     REQUIRE(fs::exists(album / "1.png"));

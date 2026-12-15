@@ -17,6 +17,8 @@
         <a href="#add-photo" data-view-link data-admin hidden>Add photo</a>
       </nav>
       <div class="header-actions">
+        <button id="sign-in" type="button" class="button secondary">Sign in</button>
+        <button id="logout" type="button" class="button secondary" hidden>Sign out</button>
         <button type="button" class="button secondary theme-toggle" data-theme-toggle aria-label="Switch to dark mode">
           <svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
             <path d="M20.9 13.35A9 9 0 0 1 10.65 3.1 9 9 0 1 0 20.9 13.35Z"/>
@@ -26,8 +28,6 @@
             <path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42m0-14.14-1.42 1.42m-11.3 11.3-1.42 1.42"/>
           </svg>
         </button>
-        <button id="sign-in" type="button" class="button secondary">Sign in</button>
-        <button id="logout" type="button" class="button secondary" hidden>Sign out</button>
       </div>
   </header>
 
@@ -308,21 +308,21 @@
           <button type="button" class="button secondary" data-pin-key="8">8 <span aria-hidden="true">TUV</span></button>
           <button type="button" class="button secondary" data-pin-key="9">9 <span aria-hidden="true">WXYZ</span></button>
           <button type="button" id="pin-back" class="button secondary" hidden>Back</button>
+          <button type="submit" id="pin-done" class="button secondary" hidden>Done</button>
           <button type="button" class="button secondary" data-pin-key="0">0</button>
           <button type="button" class="button secondary" data-pin-key="Backspace" aria-label="Backspace">⌫</button>
         </div>
-        <button type="submit" id="pin-submit" class="button primary" disabled>Unlock</button>
       </form>
-      <button type="button" class="button secondary theme-toggle pin-theme" data-theme-toggle aria-label="Switch to dark mode">
-        <svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-          <path d="M20.9 13.35A9 9 0 0 1 10.65 3.1 9 9 0 1 0 20.9 13.35Z"/>
-        </svg>
-        <svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-          <circle cx="12" cy="12" r="4"/>
-          <path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42m0-14.14-1.42 1.42m-11.3 11.3-1.42 1.42"/>
-        </svg>
-      </button>
     </div>
+    <button type="button" class="button secondary theme-toggle pin-theme" data-theme-toggle aria-label="Switch to dark mode">
+      <svg class="theme-moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="M20.9 13.35A9 9 0 0 1 10.65 3.1 9 9 0 1 0 20.9 13.35Z"/>
+      </svg>
+      <svg class="theme-sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <circle cx="12" cy="12" r="4"/>
+        <path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42m0-14.14-1.42 1.42m-11.3 11.3-1.42 1.42"/>
+      </svg>
+    </button>
   </main>
 
   <dialog id="login-screen" aria-labelledby="login-title">

@@ -44,7 +44,7 @@ private:
 };
 
 // Trusted-LAN PIN mode. Neither the browser token nor its server-side record
-// survives a restart; the only credential on disk is the PIN hash.
+// survives a restart; only the hash and PIN length are stored on disk.
 class PinAuth {
 public:
     explicit PinAuth(std::filesystem::path directory);
@@ -62,6 +62,7 @@ private:
 
     std::filesystem::path directory_;
     std::string hash_;
+    std::size_t pin_length_ = 0; // Legacy records acquire a length on successful unlock.
     int lock_fd_;
     std::mutex mutex_;
     Sessions sessions_;

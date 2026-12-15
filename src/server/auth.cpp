@@ -3,6 +3,7 @@
 #include <sodium.h>
 #include <algorithm>
 #include <cerrno>
+#include <charconv>
 #include <fstream>
 #include <optional>
 #include <stdexcept>
@@ -448,6 +449,13 @@ PinAuth::PinAuth(fs::path directory)
             std::ifstream input(directory_ / "pin");
             if (!std::getline(input, hash_) || !valid_hash(hash_))
                 throw std::runtime_error("Invalid PIN hash; use --reset-pin locally");
+            if (std::string length; std::getline(input, length)) {
+                const auto end = length.data() + length.size();
+                const auto parsed = std::from_chars(length.data(), end, pin_length_);
+                if (parsed.ec != std::errc{} || parsed.ptr != end || pin_length_ < 4 || pin_length_ > 12
+                        || input.peek() != std::char_traits<char>::eof())
+                    throw std::runtime_error("Invalid PIN length; use --reset-pin locally");
+            }
         } else if (private_file_exists(directory_ / "account") || private_file_exists(directory_ / "password")) {
             throw std::runtime_error("Existing HTTPS credentials; keep the previous auth configuration or explicitly reset authentication locally");
         }
@@ -509,8 +517,12 @@ void PinAuth::unlock(const httplib::Request& request, httplib::Response& respons
     const auto now = Clock::now();
     if (setup) {
         auto hash = hash_password(pin);
-        if (!write_private(directory_ / "pin", hash + '\n', true)) { response.status = 409; return; }
+        if (!write_private(directory_ / "pin", hash + '\n' + std::to_string(pin.size()) + '\n', true)) {
+            response.status = 409;
+            return;
+        }
         hash_ = std::move(hash);
+        pin_length_ = pin.size();
     } else {
         if (failures_ >= 5) {
             if (now < retry_at_) {
@@ -526,6 +538,10 @@ void PinAuth::unlock(const httplib::Request& request, httplib::Response& respons
             return;
         }
         failures_ = 0;
+        if (pin_length_ == 0) {
+            write_private(directory_ / "pin", hash_ + '\n' + std::to_string(pin.size()) + '\n');
+            pin_length_ = pin.size();
+        }
     }
     for (auto it = sessions_.begin(); it != sessions_.end();) {
         if (it->second <= now) it = sessions_.erase(it);
@@ -546,7 +562,9 @@ void PinAuth::add_routes(httplib::Server& server, HostCheck valid_host) {
         const std::lock_guard<std::mutex> lock(mutex_);
         response.set_content(std::string("{\"mode\":\"pin\",\"available\":true,\"setupRequired\":")
             + (hash_.empty() ? "true" : "false") + ",\"signedIn\":"
-            + (session(request) == sessions_.end() ? "false" : "true") + "}\n", "application/json");
+            + (session(request) == sessions_.end() ? "false" : "true")
+            + (pin_length_ ? ",\"pinLength\":" + std::to_string(pin_length_) : "")
+            + "}\n", "application/json");
     });
     server.Post(R"(/api/auth/(setup|login|logout))", [this, valid_host](const auto& request, auto& response) {
         no_store(response);

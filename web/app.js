@@ -105,7 +105,7 @@ const pinDots = document.querySelector("#pin-dots");
 const pinLabel = document.querySelector("#pin-label");
 const pinHint = document.querySelector("#pin-hint");
 const pinFeedback = document.querySelector("#pin-feedback");
-const pinSubmit = document.querySelector("#pin-submit");
+const pinDone = document.querySelector("#pin-done");
 const pinBack = document.querySelector("#pin-back");
 const pinKeys = document.querySelector("#pin-keys");
 const addButton = document.querySelector("#add-to-gallery");
@@ -195,6 +195,7 @@ let signedIn = false;
 let pinMode = false;
 let pinToken = null;
 let draftPin = null;
+let pinLength = 0;
 let authChecked = false;
 let sessionVersion = 0;
 let selectedArtworkId = null;
@@ -1139,9 +1140,13 @@ function setAdmin(value) {
   renderFrame();
 }
 
+function expectedPinLength() {
+  return setupRequired ? (draftPin?.length ?? 0) : pinLength;
+}
+
 function renderPinDots() {
   const entered = pinInput.value.length;
-  const slots = Math.max(4, entered);
+  const slots = expectedPinLength() || Math.max(4, entered);
   while (pinDots.children.length < slots) pinDots.append(document.createElement("span"));
   while (pinDots.children.length > slots) pinDots.lastElementChild.remove();
   for (const [index, dot] of [...pinDots.children].entries()) {
@@ -1151,18 +1156,29 @@ function renderPinDots() {
 
 function renderPinPrompt(message = "", focus = true) {
   const confirming = draftPin !== null;
+  const expected = expectedPinLength();
   pinTitle.textContent = setupRequired ? "Set up PIN" : "Unlock Inkhibit";
   pinHint.textContent = confirming ? "Enter the same PIN again."
-    : setupRequired ? "Choose a PIN of 4–12 digits." : "Enter your PIN to open your frame.";
+    : setupRequired ? "Choose a PIN of 4–12 digits, then tap Done."
+    : expected ? "Enter your PIN to open your frame." : "Enter your PIN, then tap Done.";
   pinLabel.textContent = confirming ? "Confirm PIN" : "PIN";
-  pinSubmit.textContent = confirming ? "Set PIN" : setupRequired ? "Continue" : "Unlock";
+  pinInput.maxLength = expected || 12;
   pinBack.hidden = !confirming;
+  pinDone.hidden = Boolean(expected);
   pinFeedback.textContent = message;
   pinInput.value = "";
   renderPinDots();
   if (focus) {
     window.scrollTo({ top: 0, behavior: "instant" });
     pinInput.focus({ preventScroll: true });
+  }
+}
+
+function pinEdited() {
+  renderPinDots();
+  pinFeedback.textContent = "";
+  if (pinInput.value.length === expectedPinLength() && pinInput.value.length > 0) {
+    pinForm.requestSubmit();
   }
 }
 
@@ -1174,8 +1190,7 @@ function enterPinKey(key) {
   const text = key === "Backspace" ? "" : key;
   if (pinInput.value.length - (end - next) + text.length > pinInput.maxLength) return;
   pinInput.setRangeText(text, next, end, "end");
-  renderPinDots();
-  pinFeedback.textContent = "";
+  pinEdited();
 }
 
 pinKeys.addEventListener("click", (event) => {
@@ -1184,6 +1199,11 @@ pinKeys.addEventListener("click", (event) => {
 });
 
 pinForm.addEventListener("keydown", (event) => {
+  if (event.target === pinInput && event.key === "Enter") {
+    event.preventDefault();
+    if (!pinDone.hidden && !authBusy) pinForm.requestSubmit();
+    return;
+  }
   if (event.target === pinInput || event.altKey || event.ctrlKey || event.metaKey) return;
   if (/^[0-9]$/.test(event.key) || event.key === "Backspace") {
     event.preventDefault();
@@ -1194,8 +1214,7 @@ pinForm.addEventListener("keydown", (event) => {
 pinInput.addEventListener("input", () => {
   const cleaned = pinInput.value.replace(/[^0-9]/g, "");
   if (pinInput.value !== cleaned) pinInput.value = cleaned;
-  renderPinDots();
-  pinFeedback.textContent = "";
+  pinEdited();
 });
 
 pinBack.addEventListener("click", () => {
@@ -1208,6 +1227,8 @@ pinForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (authBusy || !pinMode || signedIn) return;
   const pin = pinInput.value;
+  const expected = expectedPinLength();
+  if (expected && pin.length !== expected) return;
   if (!/^[0-9]{4,12}$/.test(pin)) {
     pinFeedback.textContent = "Enter 4–12 digits.";
     pinInput.focus();
@@ -1223,7 +1244,7 @@ pinForm.addEventListener("submit", async (event) => {
     return;
   }
 
-  authBusy = pinSubmit.disabled = pinInput.readOnly = true;
+  authBusy = pinInput.readOnly = true;
   pinKeys.inert = true;
   ++authVersion;
   let statusChanged = false;
@@ -1242,6 +1263,7 @@ pinForm.addEventListener("submit", async (event) => {
     const { token } = await response.json();
     if (typeof token !== "string" || !/^[0-9a-f]{64}$/.test(token)) throw new Error("Invalid session");
     pinToken = token;
+    pinLength = pin.length;
     draftPin = null;
     pinInput.value = pinFeedback.textContent = "";
     renderPinDots();
@@ -1259,7 +1281,6 @@ pinForm.addEventListener("submit", async (event) => {
       await loadAuth();
       if (pinMode && !signedIn) renderPinPrompt("PIN setup status changed. Try again.");
     }
-    pinSubmit.disabled = false;
     syncEditorControls();
   }
 });
@@ -1293,10 +1314,13 @@ async function loadAuth() {
     if (version !== authVersion) return;
     const firstCheck = !authChecked;
     const wasSetupRequired = setupRequired;
+    const previousPinLength = pinLength;
     authChecked = true;
     pinMode = data.mode === "pin";
     authAvailable = data.available === true;
     setupRequired = authAvailable && data.setupRequired === true;
+    pinLength = pinMode && Number.isInteger(data.pinLength) && data.pinLength >= 4 && data.pinLength <= 12
+      ? data.pinLength : 0;
     usernameRequired = authAvailable && data.usernameRequired === true;
     const expired = signedIn && data.signedIn !== true;
     if (pinMode && expired) {
@@ -1304,7 +1328,7 @@ async function loadAuth() {
       return;
     }
     setAdmin(data.signedIn === true);
-    if (pinMode && !signedIn && (firstCheck || wasSetupRequired !== setupRequired)) {
+    if (pinMode && !signedIn && (firstCheck || wasSetupRequired !== setupRequired || previousPinLength !== pinLength)) {
       if (loginScreen.open) loginScreen.close();
       draftPin = null;
       renderPinPrompt();
@@ -2251,7 +2275,6 @@ showView();
 renderCollection();
 loginForm.inert = false;
 pinForm.inert = false;
-pinSubmit.disabled = false;
 void loadAuth();
 window.setInterval(loadFrame, 5000);
 window.setInterval(loadAuth, 30000);

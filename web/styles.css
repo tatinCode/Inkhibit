@@ -131,7 +131,9 @@ footer {
 }
 
 .pin-theme {
-  margin-top: 12px;
+  position: absolute;
+  inset-block-start: max(28px, env(safe-area-inset-top));
+  inset-inline-end: 0;
 }
 
 .brand {
@@ -666,15 +668,15 @@ footer {
 }
 
 .pin-screen {
+  position: relative;
   display: grid;
   place-items: center;
-  width: min(100% - 32px, 360px);
   min-height: 100svh;
-  padding-block: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-bottom));
+  padding-block: max(80px, calc(52px + env(safe-area-inset-top))) max(16px, env(safe-area-inset-bottom));
 }
 
 .pin-card {
-  width: 100%;
+  width: min(100%, 360px);
   text-align: center;
 }
 
@@ -741,20 +743,16 @@ footer {
 }
 
 .pin-keys {
-  --pin-key-size: clamp(56px, 20vw, 74px);
+  --pin-key-size: clamp(60px, 24vw, 88px);
   display: grid;
   grid-template-columns: repeat(3, var(--pin-key-size));
   justify-content: center;
   gap: 8px clamp(8px, 4vw, 16px);
 }
 
-.pin-keys .button,
-#pin-submit {
+.pin-keys .button {
   min-height: 48px;
   touch-action: manipulation;
-}
-
-.pin-keys .button {
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -762,7 +760,7 @@ footer {
   height: var(--pin-key-size);
   padding: 0;
   border-radius: 50%;
-  font-size: 28px;
+  font-size: 32px;
   font-weight: 450;
   line-height: 1;
 }
@@ -783,13 +781,15 @@ footer {
 }
 
 .pin-keys #pin-back {
-  font-size: 14px;
+  grid-column: 1;
+  grid-row: 4;
+  font-size: 15px;
 }
 
-#pin-submit {
-  width: min(100%, 254px);
-  margin-top: 12px;
-  border-radius: 999px;
+.pin-keys #pin-done {
+  grid-column: 1;
+  grid-row: 4;
+  font-size: 15px;
 }
 
 .login-form label:not(.remember-me) {
@@ -1411,6 +1411,10 @@ dialog::backdrop {
   .header {
     padding-top: calc(12px + env(safe-area-inset-top));
     padding-bottom: 12px;
+  }
+
+  .pin-theme {
+    inset-block-start: calc(12px + env(safe-area-inset-top));
   }
 
   .view-nav {
