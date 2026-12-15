@@ -280,19 +280,24 @@
       <p id="pin-hint" class="muted">Enter your PIN to open your frame.</p>
       <form id="pin-form" method="post" novalidate inert>
         <label id="pin-label" for="pin-input">PIN</label>
-        <input id="pin-input" type="password" inputmode="none" autocomplete="off"
-          maxlength="12" aria-describedby="pin-hint pin-feedback" required>
+        <div class="pin-entry">
+          <input id="pin-input" type="password" inputmode="none" autocomplete="off"
+            maxlength="12" aria-describedby="pin-hint pin-feedback" required>
+          <div id="pin-dots" class="pin-dots" aria-hidden="true">
+            <span></span><span></span><span></span><span></span>
+          </div>
+        </div>
         <p id="pin-feedback" class="feedback" role="status"></p>
         <div id="pin-keys" class="pin-keys" role="group" aria-label="PIN keypad">
           <button type="button" class="button secondary" data-pin-key="1">1</button>
-          <button type="button" class="button secondary" data-pin-key="2">2</button>
-          <button type="button" class="button secondary" data-pin-key="3">3</button>
-          <button type="button" class="button secondary" data-pin-key="4">4</button>
-          <button type="button" class="button secondary" data-pin-key="5">5</button>
-          <button type="button" class="button secondary" data-pin-key="6">6</button>
-          <button type="button" class="button secondary" data-pin-key="7">7</button>
-          <button type="button" class="button secondary" data-pin-key="8">8</button>
-          <button type="button" class="button secondary" data-pin-key="9">9</button>
+          <button type="button" class="button secondary" data-pin-key="2">2 <span aria-hidden="true">ABC</span></button>
+          <button type="button" class="button secondary" data-pin-key="3">3 <span aria-hidden="true">DEF</span></button>
+          <button type="button" class="button secondary" data-pin-key="4">4 <span aria-hidden="true">GHI</span></button>
+          <button type="button" class="button secondary" data-pin-key="5">5 <span aria-hidden="true">JKL</span></button>
+          <button type="button" class="button secondary" data-pin-key="6">6 <span aria-hidden="true">MNO</span></button>
+          <button type="button" class="button secondary" data-pin-key="7">7 <span aria-hidden="true">PQRS</span></button>
+          <button type="button" class="button secondary" data-pin-key="8">8 <span aria-hidden="true">TUV</span></button>
+          <button type="button" class="button secondary" data-pin-key="9">9 <span aria-hidden="true">WXYZ</span></button>
           <button type="button" id="pin-back" class="button secondary" hidden>Back</button>
           <button type="button" class="button secondary" data-pin-key="0">0</button>
           <button type="button" class="button secondary" data-pin-key="Backspace" aria-label="Backspace">⌫</button>

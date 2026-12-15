@@ -596,17 +596,13 @@ footer {
 .pin-screen {
   display: grid;
   place-items: center;
-  width: min(100% - 32px, 400px);
+  width: min(100% - 32px, 360px);
   min-height: 100svh;
   padding-block: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-bottom));
 }
 
 .pin-card {
   width: 100%;
-  padding: clamp(16px, 5vw, 32px);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface);
   text-align: center;
 }
 
@@ -621,21 +617,49 @@ footer {
 
 .pin-card label {
   display: block;
-  margin: 0 0 6px;
-  text-align: start;
+  margin: 0 0 4px;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.pin-entry {
+  position: relative;
+  min-height: 44px;
 }
 
 #pin-input {
+  position: absolute;
+  inset: 0;
   width: 100%;
-  min-height: 48px;
-  padding: 6px 10px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+}
+
+.pin-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(6px, 3vw, 14px);
+  min-height: inherit;
+  border-radius: 8px;
   color: var(--ink);
-  background: var(--page);
-  text-align: center;
-  font-size: 22px;
-  letter-spacing: .16em;
+  pointer-events: none;
+}
+
+#pin-input:focus-visible + .pin-dots {
+  outline: 2px solid var(--accent);
+}
+
+.pin-dots span {
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+}
+
+.pin-dots .filled {
+  background: currentColor;
 }
 
 #pin-feedback {
@@ -645,9 +669,11 @@ footer {
 }
 
 .pin-keys {
+  --pin-key-size: clamp(56px, 20vw, 74px);
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(3, var(--pin-key-size));
+  justify-content: center;
+  gap: 8px clamp(8px, 4vw, 16px);
 }
 
 .pin-keys .button,
@@ -657,21 +683,41 @@ footer {
 }
 
 .pin-keys .button {
-  padding: 4px;
-  font-size: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: var(--pin-key-size);
+  height: var(--pin-key-size);
+  padding: 0;
+  border-radius: 50%;
+  font-size: 28px;
+  font-weight: 450;
+  line-height: 1;
+}
+
+.pin-keys .button span {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: .12em;
+}
+
+.pin-keys .button:active {
+  color: var(--surface);
+  background: var(--accent);
 }
 
 [data-pin-key="0"] {
   grid-column: 2;
 }
 
-#pin-back {
+.pin-keys #pin-back {
   font-size: 14px;
 }
 
 #pin-submit {
-  width: 100%;
+  width: min(100%, 254px);
   margin-top: 12px;
+  border-radius: 999px;
 }
 
 .login-form label:not(.remember-me) {
@@ -1284,6 +1330,10 @@ dialog::backdrop {
 @media (max-width: 760px) {
   body {
     padding-bottom: calc(72px + env(safe-area-inset-bottom));
+  }
+
+  body:has(.pin-screen:not([hidden])) {
+    padding-bottom: 0;
   }
 
   .header {

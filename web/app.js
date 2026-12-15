@@ -56,6 +56,7 @@ const pinScreen = document.querySelector("#pin-screen");
 const pinTitle = document.querySelector("#pin-title");
 const pinForm = document.querySelector("#pin-form");
 const pinInput = document.querySelector("#pin-input");
+const pinDots = document.querySelector("#pin-dots");
 const pinLabel = document.querySelector("#pin-label");
 const pinHint = document.querySelector("#pin-hint");
 const pinFeedback = document.querySelector("#pin-feedback");
@@ -1093,6 +1094,16 @@ function setAdmin(value) {
   renderFrame();
 }
 
+function renderPinDots() {
+  const entered = pinInput.value.length;
+  const slots = Math.max(4, entered);
+  while (pinDots.children.length < slots) pinDots.append(document.createElement("span"));
+  while (pinDots.children.length > slots) pinDots.lastElementChild.remove();
+  for (const [index, dot] of [...pinDots.children].entries()) {
+    dot.classList.toggle("filled", index < entered);
+  }
+}
+
 function renderPinPrompt(message = "", focus = true) {
   const confirming = draftPin !== null;
   pinTitle.textContent = setupRequired ? "Set up PIN" : "Unlock Inkhibit";
@@ -1103,6 +1114,7 @@ function renderPinPrompt(message = "", focus = true) {
   pinBack.hidden = !confirming;
   pinFeedback.textContent = message;
   pinInput.value = "";
+  renderPinDots();
   if (focus) {
     window.scrollTo({ top: 0, behavior: "instant" });
     pinInput.focus({ preventScroll: true });
@@ -1117,6 +1129,7 @@ function enterPinKey(key) {
   const text = key === "Backspace" ? "" : key;
   if (pinInput.value.length - (end - next) + text.length > pinInput.maxLength) return;
   pinInput.setRangeText(text, next, end, "end");
+  renderPinDots();
   pinFeedback.textContent = "";
 }
 
@@ -1136,6 +1149,7 @@ pinForm.addEventListener("keydown", (event) => {
 pinInput.addEventListener("input", () => {
   const cleaned = pinInput.value.replace(/[^0-9]/g, "");
   if (pinInput.value !== cleaned) pinInput.value = cleaned;
+  renderPinDots();
   pinFeedback.textContent = "";
 });
 
@@ -1185,6 +1199,7 @@ pinForm.addEventListener("submit", async (event) => {
     pinToken = token;
     draftPin = null;
     pinInput.value = pinFeedback.textContent = "";
+    renderPinDots();
     setupRequired = false;
     setAdmin(true);
     showView({ focus: true });
