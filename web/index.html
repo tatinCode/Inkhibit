@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="color-scheme" content="light">
+  <meta name="color-scheme" content="light dark">
   <title>Inkhibit — Your personal gallery</title>
   <link rel="stylesheet" href="./styles.css">
   <script src="./app.js" defer></script>
@@ -17,6 +17,11 @@
         <a href="#add-photo" data-view-link data-admin hidden>Add photo</a>
       </nav>
       <div class="header-actions">
+        <select class="theme-picker" data-theme-picker aria-label="Theme">
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
         <button id="sign-in" type="button" class="button secondary">Sign in</button>
         <button id="logout" type="button" class="button secondary" hidden>Sign out</button>
       </div>
@@ -304,6 +309,14 @@
         </div>
         <button type="submit" id="pin-submit" class="button primary" disabled>Unlock</button>
       </form>
+      <label class="pin-theme">
+        Theme
+        <select class="theme-picker" data-theme-picker>
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
     </div>
   </main>
 

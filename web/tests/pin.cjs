@@ -27,7 +27,9 @@ async function main() {
       if (line.includes(origin)) break;
     }
     browser = await chromium.launch({ executablePath: process.env.INKHIBIT_CHROMIUM });
-    const context = await browser.newContext({ viewport: { width: 320, height: 680 }, hasTouch: true });
+    const context = await browser.newContext({
+      viewport: { width: 320, height: 680 }, hasTouch: true, colorScheme: "dark",
+    });
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
@@ -37,9 +39,19 @@ async function main() {
     const submit = page.locator("#pin-submit");
     const tapKey = (key) => page.locator(`[data-pin-key="${key}"]`).tap();
     const lock = page.getByRole("button", { name: "Lock", exact: true });
+    const theme = page.getByRole("combobox", { name: "Theme" });
 
     await page.goto(origin);
     await page.getByRole("heading", { name: "Set up PIN" }).waitFor();
+    assert.equal(await theme.inputValue(), "system");
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), "dark");
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
+    await theme.selectOption("dark");
+    await page.reload();
+    await page.getByRole("heading", { name: "Set up PIN" }).waitFor();
+    assert.equal(await theme.inputValue(), "dark");
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), "dark");
     assert.equal(await page.locator("#gallery-app").isVisible(), false);
     assert.equal(await page.locator("#login-screen").isVisible(), false);
     assert.equal(await page.locator("#remember-me").isVisible(), false);
@@ -81,8 +93,13 @@ async function main() {
     await pin.press("Enter");
     await lock.waitFor();
     assert.equal(await page.locator("#frame").isVisible(), true);
+    assert.equal(await theme.inputValue(), "dark");
     assert.deepEqual(await page.context().cookies(), []);
-    assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
+    assert.deepEqual(await page.evaluate(() => [Object.entries(localStorage), sessionStorage.length]),
+      [[["inkhibit-theme", "dark"]], 0]);
+    await theme.selectOption("light");
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), "light");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
 
     // Seed one photo with the current tab session and open it through the UI.
     const upload = await page.evaluate(async () => {
@@ -102,6 +119,7 @@ async function main() {
     const second = await page.context().newPage();
     await second.goto(origin);
     await second.getByRole("heading", { name: "Unlock Inkhibit" }).waitFor();
+    assert.equal(await second.getByRole("combobox", { name: "Theme" }).inputValue(), "light");
     assert.equal(await second.locator("#gallery-app").isVisible(), false);
     assert.equal(await second.evaluate(async () => (await fetch("/api/album/1")).status), 401);
     await second.close();
@@ -109,6 +127,9 @@ async function main() {
     await page.reload();
     await page.getByRole("heading", { name: "Unlock Inkhibit" }).waitFor();
     assert.equal(await page.locator("#gallery-app").isVisible(), false);
+    assert.equal(await theme.inputValue(), "light");
+    await theme.selectOption("system");
+    assert.equal(await page.evaluate(() => localStorage.getItem("inkhibit-theme")), null);
     await pin.pressSequentially("9999");
     assert.equal(await filled.count(), 4);
     await pin.press("Enter");

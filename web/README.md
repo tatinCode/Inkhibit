@@ -24,6 +24,10 @@ at the bottom on phones and in the header on desktop. Switching views keeps
 your crop and gallery selection. After an upload, **View in gallery** opens
 the collection without clearing the editor.
 
+Use **Theme** on the PIN screen or in the header to choose **System**,
+**Light**, or **Dark**. The browser remembers your choice, but the photos,
+physical frame, and PIN unlock are unaffected.
+
 1. Use the round on-screen keypad or a physical keyboard to set and confirm
    a PIN of 4–12 digits. Dots show how many digits you've entered. Enter the
    PIN once per visit, not for each action. There is no remembered login in

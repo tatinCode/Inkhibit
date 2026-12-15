@@ -1,5 +1,46 @@
 "use strict";
 
+function initTheme() {
+  const storageKey = "inkhibit-theme";
+  const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
+  const pickers = document.querySelectorAll("[data-theme-picker]");
+  const normalize = (value) => value === "light" || value === "dark" ? value : "system";
+  let preference = "system";
+  try {
+    preference = normalize(localStorage.getItem(storageKey));
+  } catch {
+    // Theme still works for the current page if browser storage is unavailable.
+  }
+
+  function apply() {
+    document.documentElement.dataset.theme = preference === "system"
+      ? (systemTheme.matches ? "dark" : "light") : preference;
+    for (const picker of pickers) picker.value = preference;
+  }
+
+  for (const picker of pickers) {
+    picker.addEventListener("change", () => {
+      preference = normalize(picker.value);
+      try {
+        if (preference === "system") localStorage.removeItem(storageKey);
+        else localStorage.setItem(storageKey, preference);
+      } catch {
+        // Keep the current selection even if it cannot be saved.
+      }
+      apply();
+    });
+  }
+  systemTheme.addEventListener("change", apply);
+  window.addEventListener("storage", (event) => {
+    if (event.key !== storageKey && event.key !== null) return;
+    preference = normalize(event.newValue);
+    apply();
+  });
+  apply();
+}
+
+initTheme();
+
 const WIDTH = 600;
 const HEIGHT = 400;
 const MAX_BYTES = 20 * 1024 * 1024;

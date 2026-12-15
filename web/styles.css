@@ -6,11 +6,51 @@
   --muted: #73766b;
   --line: #e3e2d9;
   --accent: #526347;
+  --on-accent: #fff;
+  --accent-hover: #3d4c34;
+  --soft: #f6f7f1;
+  --highlight: #e8eddf;
+  --hover: #f0f3eb;
+  --dashed-line: #bfc4b3;
   --wall: #ecebe4;
+  --wall-top: #f0eee5;
+  --wall-edge: #e4e3d9;
+  --frame-rim: #34372e;
+  --frame-mat: #faf9f3;
+  --artwork-empty: #f0efe8;
+  --error: #a33129;
+  --notice: #fff0e3;
+  --ready: #287a43;
+  color-scheme: light;
   font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color: var(--ink);
   background: var(--page);
   font-synthesis: none;
+}
+
+:root[data-theme="dark"] {
+  --page: #191c18;
+  --surface: #242923;
+  --ink: #eff1eb;
+  --muted: #afb7a8;
+  --line: #50594d;
+  --accent: #b4c8a3;
+  --on-accent: #1b2317;
+  --accent-hover: #cee0be;
+  --soft: #2a3128;
+  --highlight: #394537;
+  --hover: #30392e;
+  --dashed-line: #697562;
+  --wall: #20251f;
+  --wall-top: #2a3128;
+  --wall-edge: #1f251e;
+  --frame-rim: #4a5145;
+  --frame-mat: #30372d;
+  --artwork-empty: #262c24;
+  --error: #ffb4a9;
+  --notice: #402a24;
+  --ready: #84d29b;
+  color-scheme: dark;
 }
 
 * {
@@ -58,8 +98,30 @@ footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
   padding-block: 28px;
   border-bottom: 1px solid var(--line);
+}
+
+.theme-picker {
+  min-height: 44px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: var(--ink);
+  background: var(--surface);
+  font-size: 12px;
+}
+
+.pin-theme {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .brand {
@@ -156,8 +218,8 @@ h2 {
 .frame {
   width: 100%;
   padding: 26px;
-  border: 13px solid #34372e;
-  background: #faf9f3;
+  border: 13px solid var(--frame-rim);
+  background: var(--frame-mat);
   box-shadow:
     0 2px 3px #00000015,
     0 18px 30px #25282026;
@@ -167,7 +229,7 @@ h2 {
   display: grid;
   aspect-ratio: 3 / 2;
   overflow: hidden;
-  background: #f0efe8;
+  background: var(--artwork-empty);
 }
 
 canvas {
@@ -259,7 +321,7 @@ canvas {
 }
 
 #panel-status.panel-ready::before {
-  background: #287a43;
+  background: var(--ready);
 }
 
 .frame-navigation .button,
@@ -383,15 +445,15 @@ h3 {
   gap: 8px;
   margin-top: 20px;
   padding: 22px 12px;
-  border: 1px dashed #bfc4b3;
+  border: 1px dashed var(--dashed-line);
   border-radius: 5px;
-  background: #f6f7f1;
+  background: var(--soft);
   text-align: center;
 }
 
 .dropzone.dragging {
   border-color: var(--accent);
-  background: #e8eddf;
+  background: var(--highlight);
 }
 
 .dropzone p {
@@ -426,16 +488,16 @@ h3 {
 
 .secondary:not(:disabled):hover {
   border-color: var(--accent);
-  background: #f0f3eb;
+  background: var(--hover);
 }
 
 .primary {
-  color: white;
+  color: var(--on-accent);
   background: var(--accent);
 }
 
 .primary:not(:disabled):hover {
-  background: #3d4c34;
+  background: var(--accent-hover);
   box-shadow: 0 3px 10px #263b231c;
 }
 
@@ -456,7 +518,7 @@ button:disabled {
 }
 
 .feedback.error {
-  color: #a33129;
+  color: var(--error);
 }
 
 label {
@@ -702,7 +764,7 @@ footer {
 }
 
 .pin-keys .button:active {
-  color: var(--surface);
+  color: var(--on-accent);
   background: var(--accent);
 }
 
@@ -777,7 +839,7 @@ footer {
 
 .view-nav a[aria-current="page"] {
   color: var(--ink);
-  background: #e8eddf;
+  background: var(--highlight);
 }
 
 .app-view {
@@ -854,7 +916,7 @@ footer {
   min-height: 430px;
   padding: 48px;
   border-radius: 8px;
-  background: radial-gradient(ellipse at top, #f0eee5, #e4e3d9);
+  background: radial-gradient(ellipse at top, var(--wall-top), var(--wall-edge));
 }
 
 #collection-preview,
@@ -885,8 +947,8 @@ footer {
 }
 
 .slideshow-card {
-  background: #edf0e6;
-  border-color: #dfe4d5;
+  background: var(--soft);
+  border-color: var(--line);
 }
 
 .slideshow-card h2 {
@@ -1141,7 +1203,7 @@ footer {
 
 .collection-list-empty {
   padding: 28px 20px;
-  border: 1px dashed #cccfc1;
+  border: 1px dashed var(--dashed-line);
   border-radius: 6px;
   color: var(--muted);
   font-size: 12px;
@@ -1200,13 +1262,13 @@ footer {
 
 .page-number[aria-current="page"] {
   border-color: var(--accent);
-  color: white;
+  color: var(--on-accent);
   background: var(--accent);
 }
 
 .page-number[aria-current="page"]:hover {
-  color: white;
-  background: #3d4c34;
+  color: var(--on-accent);
+  background: var(--accent-hover);
 }
 
 .pagination-ellipsis {
@@ -1240,7 +1302,7 @@ footer {
 }
 
 .page-jump-form input[aria-invalid="true"] {
-  border-color: #9c3c31;
+  border-color: var(--error);
 }
 
 .editor-preview-title {
@@ -1307,8 +1369,8 @@ dialog::backdrop {
   z-index: 2;
   margin: 0;
   padding: 20px;
-  color: #7e2e26;
-  background: #fff0e3;
+  color: var(--error);
+  background: var(--notice);
   text-align: center;
 }
 
