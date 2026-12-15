@@ -125,8 +125,11 @@ target_link_libraries(inkhibit_httplib INTERFACE
 
 ##
 # server 
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(SODIUM REQUIRED IMPORTED_TARGET libsodium)
 add_library(inkhibit_server STATIC
     src/server/server.cpp
+    src/server/auth.cpp
 )
 
 target_compile_features(inkhibit_server PUBLIC cxx_std_17)
@@ -141,6 +144,7 @@ target_include_directories(inkhibit_server PUBLIC
 
 target_link_libraries(inkhibit_server PUBLIC
     inkhibit_httplib
+    PRIVATE PkgConfig::SODIUM
 )
 
 add_executable(inkhibit-server

@@ -4,24 +4,38 @@ From the repository root, run a built server with an album directory outside
 `web/`:
 
 ```sh
-./build-tests/inkhibit-server --bind 127.0.0.1 --album-root ./build-tests/dev-album
+./build-tests/inkhibit-server --bind 127.0.0.1 --album-root ./build-tests/dev-album \
+  --pin-dir ./build-tests/dev-pin
 ```
 
 Open <http://127.0.0.1:8080>. No npm install or frontend build is needed. For
 Pi setup and LAN access, see [Serve the web gallery](../README.md#serve-the-web-gallery).
 
-With static hosting or without `--album-root`, you can still prepare and
-download previews, but the server album is unavailable.
+Without `--album-root`, the server album is unavailable. The Pi installer
+configures PIN mode automatically. See
+[Set up or reset the PIN](../README.md#set-up-or-reset-the-pin).
 
 ## Try the gallery
 
-Use **Frame**, **Gallery**, and **Add photo** to switch views. Navigation sits
+**Set up PIN** appears on the first visit. After that, enter the PIN when you
+open a new tab or reload Inkhibit. **Frame** opens after you unlock. Photos,
+**Gallery**, **Add photo**, and frame controls all require the PIN. Navigation sits
 at the bottom on phones and in the header on desktop. Switching views keeps
 your crop and gallery selection. After an upload, **View in gallery** opens
 the collection without clearing the editor.
 
-1. Enter any nonempty username and password on the demo login screen.
-2. Choose or drop a JPG/PNG in the artwork editor (up to 20 MB and 24 megapixels).
+Use the moon or sun button at the top right to switch
+between light and dark. Inkhibit follows your device's theme until you toggle
+it, then remembers your choice in that browser. Photos, the physical frame,
+and PIN unlock are unaffected.
+
+1. Choose a 4–12 digit PIN using the keypad or a physical keyboard, tap
+   **Done**, and enter it again to confirm. On return visits, the keypad
+   submits on the last digit. An existing PIN may need **Done** on the first
+   unlock after upgrading. There is no remembered login in PIN mode.
+2. Choose or drop a JPG/PNG in the artwork editor (up to 20 MB, 64 megapixels,
+   and 16,384 pixels per side). The browser keeps the photo's orientation and
+   resizes large photos to 2,400 pixels on the long edge for editing.
 3. Adjust crop/fit and nearest-color/Floyd–Steinberg processing. In **Fill frame**,
    use **Zoom** (1×–4×) and drag the preview with a mouse or finger to reposition
    the image. You can also Tab to the preview and use the arrow keys (hold Shift
@@ -52,16 +66,16 @@ The server stores only processed PNGs and their IDs, so the gallery labels them
 settings does not change existing gallery items. The preview colors are
 approximate, not calibrated representations of the physical panel.
 
-## Prototype boundaries
+## Local deployment and previews
 
-- **The login is not authentication.** No password is checked, stored, or sent.
-  Use only on a trusted network and do not expose the server to the internet.
-- Logging out clears the editor and stops the browser slideshow. The album
-  stays on disk and loads again the next time the gallery is opened.
+- PIN mode runs over HTTP on a trusted home LAN. Don't expose it to the
+  internet or guest Wi-Fi. The optional HTTPS account mode still allows
+  guest browsing.
+- **Lock** clears the editor and hides Frame and Gallery until you unlock again.
 - The slideshow changes only the browser preview. The Pi server manages
   [panel rotation](../README.md#timed-album-rotation) independently.
-- Image decoding is delegated to the browser. The pixel limit is checked after
-  decoding and is not a strict limit on decoder memory use.
+- The editor checks encoded dimensions before decoding. The browser may still
+  decode the full-size photo temporarily before resizing it.
 
 The **Frame** view controls physical playback. **Shuffle** saves the playback
 mode on the Pi; **Reshuffle upcoming** only mixes the photos still in the
@@ -76,8 +90,6 @@ away, even if you then choose **Cancel**. Pagination returns after saving or
 cancelling. Moving photos is available only when the server runs the frame;
 without it, Edit only removes photos.
 
-Authentication is planned.
-
 ## Optional browser regression tests
 
 The frontend itself still needs no npm packages. The regression suite uses
@@ -88,9 +100,13 @@ example, install them outside the repository and run from the repository root:
 npm install --prefix /tmp/opencode/inkhibit-ui-tests --no-audit --no-fund playwright
 node /tmp/opencode/inkhibit-ui-tests/node_modules/playwright/cli.js install chromium
 NODE_PATH=/tmp/opencode/inkhibit-ui-tests/node_modules node web/tests/pagination.cjs
+NODE_PATH=/tmp/opencode/inkhibit-ui-tests/node_modules node web/tests/pin.cjs
 ```
 
-The test starts its own local server with mock album and frame APIs. It covers
-frame controls, listing, upload bytes, deletion, API errors, large IDs, pagination, browser slideshow
+The test starts its own local server with mock auth, album, and frame APIs. It
+covers guest browsing, first-run setup, sign-in and expiry, frame controls, listing, upload bytes,
+deletion, API errors, large IDs, pagination, browser slideshow
 playback, and mobile layouts. It never contacts physical hardware. To use an
 existing Chromium binary, set `INKHIBIT_CHROMIUM` to its path.
+`pin.cjs` starts the real hardware-free server in `build-tests/` and checks
+setup, protected image loading, tab isolation, reload, and lock.
