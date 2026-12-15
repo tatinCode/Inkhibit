@@ -104,24 +104,34 @@ footer {
   border-bottom: 1px solid var(--line);
 }
 
-.theme-picker {
+.button.theme-toggle {
+  width: 44px;
   min-height: 44px;
-  padding: 6px 8px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  color: var(--ink);
-  background: var(--surface);
-  font-size: 12px;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.theme-toggle svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.theme-toggle .theme-sun,
+:root[data-theme="dark"] .theme-toggle .theme-moon {
+  display: none;
+}
+
+:root[data-theme="dark"] .theme-toggle .theme-sun {
+  display: block;
 }
 
 .pin-theme {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
   margin-top: 12px;
-  color: var(--muted);
-  font-size: 12px;
 }
 
 .brand {

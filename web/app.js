@@ -3,7 +3,7 @@
 function initTheme() {
   const storageKey = "inkhibit-theme";
   const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
-  const pickers = document.querySelectorAll("[data-theme-picker]");
+  const toggles = document.querySelectorAll("[data-theme-toggle]");
   const normalize = (value) => value === "light" || value === "dark" ? value : "system";
   let preference = "system";
   try {
@@ -13,17 +13,21 @@ function initTheme() {
   }
 
   function apply() {
-    document.documentElement.dataset.theme = preference === "system"
+    const theme = preference === "system"
       ? (systemTheme.matches ? "dark" : "light") : preference;
-    for (const picker of pickers) picker.value = preference;
+    document.documentElement.dataset.theme = theme;
+    const label = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
+    for (const toggle of toggles) {
+      toggle.setAttribute("aria-label", label);
+      toggle.title = label;
+    }
   }
 
-  for (const picker of pickers) {
-    picker.addEventListener("change", () => {
-      preference = normalize(picker.value);
+  for (const toggle of toggles) {
+    toggle.addEventListener("click", () => {
+      preference = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
       try {
-        if (preference === "system") localStorage.removeItem(storageKey);
-        else localStorage.setItem(storageKey, preference);
+        localStorage.setItem(storageKey, preference);
       } catch {
         // Keep the current selection even if it cannot be saved.
       }
