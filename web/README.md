@@ -33,7 +33,9 @@ and PIN unlock are unaffected.
    **Done**, and enter it again to confirm. On return visits, the keypad
    submits on the last digit. An existing PIN may need **Done** on the first
    unlock after upgrading. There is no remembered login in PIN mode.
-2. Choose or drop a JPG/PNG in the artwork editor (up to 20 MB and 24 megapixels).
+2. Choose or drop a JPG/PNG in the artwork editor (up to 20 MB, 64 megapixels,
+   and 16,384 pixels per side). The browser keeps the photo's orientation and
+   resizes large photos to 2,400 pixels on the long edge for editing.
 3. Adjust crop/fit and nearest-color/Floyd–Steinberg processing. In **Fill frame**,
    use **Zoom** (1×–4×) and drag the preview with a mouse or finger to reposition
    the image. You can also Tab to the preview and use the arrow keys (hold Shift
@@ -72,8 +74,8 @@ approximate, not calibrated representations of the physical panel.
 - **Lock** clears the editor and hides Frame and Gallery until you unlock again.
 - The slideshow changes only the browser preview. The Pi server manages
   [panel rotation](../README.md#timed-album-rotation) independently.
-- Image decoding is delegated to the browser. The pixel limit is checked after
-  decoding and is not a strict limit on decoder memory use.
+- The editor checks encoded dimensions before decoding. The browser may still
+  decode the full-size photo temporarily before resizing it.
 
 The **Frame** view controls physical playback. **Shuffle** saves the playback
 mode on the Pi; **Reshuffle upcoming** only mixes the photos still in the

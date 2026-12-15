@@ -48,7 +48,10 @@ initTheme();
 const WIDTH = 600;
 const HEIGHT = 400;
 const MAX_BYTES = 20 * 1024 * 1024;
-const MAX_PIXELS = 24_000_000;
+const MAX_SOURCE_PIXELS = 64_000_000;
+const MAX_SOURCE_SIDE = 16_384;
+const MAX_EDITOR_SIDE = 2_400;
+const MAX_IMAGE_HEADER_BYTES = 2 * 1024 * 1024;
 const ALBUM_URL = "/api/album";
 const FRAME_URL = "/api/frame";
 
@@ -798,8 +801,9 @@ function quantize(imageData, useDithering) {
 function renderPreview() {
   if (!sourceImage) return;
 
-  const imageWidth = sourceImage.naturalWidth;
-  const imageHeight = sourceImage.naturalHeight;
+  const { drawable, originalWidth, originalHeight } = sourceImage;
+  const imageWidth = drawable.width;
+  const imageHeight = drawable.height;
   const cropping = fitSelect.value === "cover";
   const scaleFunction = cropping ? Math.max : Math.min;
   const scale = scaleFunction(WIDTH / imageWidth, HEIGHT / imageHeight);
@@ -821,7 +825,7 @@ function renderPreview() {
   processingContext.imageSmoothingQuality = "high";
 
   processingContext.drawImage(
-    sourceImage,
+    drawable,
     centerX + (cropping ? cropOffsetX : 0),
     centerY + (cropping ? cropOffsetY : 0),
     drawWidth,
@@ -840,7 +844,7 @@ function renderPreview() {
 
   const treatment = useDithering ? "Dithered" : "Nearest color";
   artworkDetails.textContent =
-    `${imageWidth} × ${imageHeight} original · ${treatment} · Six-color preview`;
+    `${originalWidth} × ${originalHeight} original · ${treatment} · Six-color preview`;
 }
 
 function clampCropOffset(offset, limit) {
@@ -895,6 +899,52 @@ function endCropDrag() {
   if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
 }
 
+// Read encoded dimensions before asking the browser to decode. JPEG stores
+// them in a start-of-frame segment; PNG stores them in its first chunk.
+function encodedDimensions(header, type) {
+  const view = new DataView(header);
+  if (type === "image/png") {
+    if (view.byteLength < 24 || view.getUint32(0) !== 0x89504e47
+        || view.getUint32(4) !== 0x0d0a1a0a || view.getUint32(8) !== 13
+        || view.getUint32(12) !== 0x49484452) return null;
+    return [view.getUint32(16), view.getUint32(20)];
+  }
+
+  if (view.byteLength < 2 || view.getUint16(0) !== 0xffd8) return null;
+  let offset = 2;
+  while (offset + 1 < view.byteLength && view.getUint8(offset) === 0xff) {
+    // Markers may be preceded by extra 0xff fill bytes.
+    while (offset < view.byteLength && view.getUint8(offset) === 0xff) offset++;
+    if (offset + 2 >= view.byteLength) return null;
+    const marker = view.getUint8(offset++);
+    if (marker === 0x00 || marker === 0xd8 || marker === 0xd9 || marker === 0xda) return null;
+    const length = view.getUint16(offset);
+    if (length < 2 || offset + length > view.byteLength) return null;
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+      if (length < 8) return null;
+      return [view.getUint16(offset + 5), view.getUint16(offset + 3)];
+    }
+    offset += length;
+  }
+  return null;
+}
+
+function imageTooLarge(width, height) {
+  return width > MAX_SOURCE_SIDE || height > MAX_SOURCE_SIDE || width * height > MAX_SOURCE_PIXELS;
+}
+
+function resizeForEditor(image, scale) {
+  if (scale === 1) return image;
+  const resized = document.createElement("canvas");
+  resized.width = Math.max(1, Math.round(image.naturalWidth * scale));
+  resized.height = Math.max(1, Math.round(image.naturalHeight * scale));
+  const editorContext = resized.getContext("2d");
+  editorContext.imageSmoothingQuality = "high";
+  // HTMLImageElement applies the photo's orientation before drawing.
+  editorContext.drawImage(image, 0, 0, resized.width, resized.height);
+  return resized;
+}
+
 async function loadFile(file) {
   if (!file || !signedIn) return;
 
@@ -916,9 +966,19 @@ async function loadFile(file) {
   syncEditorControls();
   setFeedback("Preparing your artwork…");
 
-  const objectUrl = URL.createObjectURL(file);
-
+  let objectUrl;
+  const largeImageMessage = "This image is too large to open. Choose an image up to 64 megapixels and 16,384 pixels on each side.";
   try {
+    const header = await file.slice(0, MAX_IMAGE_HEADER_BYTES).arrayBuffer();
+    if (request !== latestRequest) return;
+    const dimensions = encodedDimensions(header, file.type);
+    if (!dimensions || dimensions.some((side) => side === 0)) throw new Error("Invalid image dimensions");
+    if (imageTooLarge(...dimensions)) {
+      setFeedback(largeImageMessage, true);
+      return;
+    }
+
+    objectUrl = URL.createObjectURL(file);
     const image = new Image();
     image.src = objectUrl;
     await image.decode();
@@ -926,32 +986,28 @@ async function loadFile(file) {
     // Prevent a slower previous selection from replacing a newer one.
     if (request !== latestRequest) return;
 
-    if (
-      image.naturalWidth === 0 ||
-      image.naturalHeight === 0 ||
-      image.naturalWidth * image.naturalHeight > MAX_PIXELS
-    ) {
-      throw new Error("Please choose an image with at most 24 megapixels.");
+    const { naturalWidth: originalWidth, naturalHeight: originalHeight } = image;
+    if (!originalWidth || !originalHeight) throw new Error("Invalid decoded image dimensions");
+    if (imageTooLarge(originalWidth, originalHeight)) {
+      setFeedback(largeImageMessage, true);
+      return;
     }
 
-    sourceImage = image;
+    const scale = Math.min(1, MAX_EDITOR_SIDE / Math.max(originalWidth, originalHeight));
+    sourceImage = { drawable: resizeForEditor(image, scale), originalWidth, originalHeight };
     resetCrop();
     sourceName = file.name.replace(/\.[^.]+$/, "") || "Artwork";
     artworkName.textContent = sourceName;
 
     renderPreview();
-    setFeedback("Preview ready. Your image has not left this browser.");
-  } catch (error) {
+    setFeedback(scale < 1 ? "Resized for editing. Your original has not left this browser."
+      : "Preview ready. Your image has not left this browser.");
+  } catch {
     if (request !== latestRequest) return;
 
-    const message =
-      error instanceof Error && error.message.includes("24 megapixels")
-        ? error.message
-        : "This image could not be opened. Try another JPG or PNG.";
-
-    setFeedback(message, true);
+    setFeedback("This image could not be opened. Try another JPG or PNG.", true);
   } finally {
-    URL.revokeObjectURL(objectUrl);
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
 
     if (request === latestRequest) {
       loadingImage = false;

@@ -349,6 +349,49 @@ async function main() {
 
     // Real add/export path: exceed the former 30-item cap and cross a page boundary.
     await openView("Add photo", "add-photo");
+    const largePhoto = Buffer.from(await page.evaluate(() => {
+      const image = document.createElement("canvas");
+      image.width = 8000;
+      image.height = 6000;
+      const ctx = image.getContext("2d");
+      ctx.fillStyle = "#b94038";
+      ctx.fillRect(0, 0, 4000, 6000);
+      ctx.fillStyle = "#385c95";
+      ctx.fillRect(4000, 0, 4000, 6000);
+      return image.toDataURL("image/jpeg").split(",")[1];
+    }), "base64");
+    const input = page.locator("#file-input");
+    await input.setInputFiles({ name: "Phone photo.jpg", mimeType: "image/jpeg", buffer: largePhoto });
+    await page.getByText("Resized for editing. Your original has not left this browser.").waitFor();
+    assert.match(await page.locator("#artwork-details").textContent(), /8000 × 6000 original/);
+    assert.deepEqual(await page.evaluate(() => [sourceImage.drawable.width, sourceImage.drawable.height]), [2400, 1800]);
+
+    // Add an EXIF orientation 6 tag to the same wide image (90° clockwise).
+    const orientation = Buffer.from("ffe1002245786966000049492a0008000000010012010300010000000600000000000000", "hex");
+    const rotated = Buffer.concat([largePhoto.subarray(0, 2), orientation, largePhoto.subarray(2)]);
+    await input.setInputFiles({ name: "Rotated phone photo.jpg", mimeType: "image/jpeg", buffer: rotated });
+    await page.waitForFunction(() => sourceName === "Rotated phone photo");
+    assert.match(await page.locator("#artwork-details").textContent(), /6000 × 8000 original/);
+    assert.deepEqual(await page.evaluate(() => {
+      const resized = sourceImage.drawable;
+      const ctx = resized.getContext("2d");
+      const top = ctx.getImageData(900, 100, 1, 1).data;
+      const bottom = ctx.getImageData(900, 2300, 1, 1).data;
+      return [resized.width, resized.height, top[0] > top[2], bottom[2] > bottom[0]];
+    }), [1800, 2400, true, true]);
+
+    // A tiny encoded payload can still declare dimensions too large to decode.
+    const hugePng = Buffer.from(tinyPng);
+    hugePng.writeUInt32BE(9000, 16);
+    hugePng.writeUInt32BE(9000, 20);
+    await input.setInputFiles({ name: "Too large.png", mimeType: "image/png", buffer: hugePng });
+    await page.getByText(/up to 64 megapixels/).waitFor();
+    assert.equal(await page.evaluate(() => sourceName), "Rotated phone photo");
+    await input.setInputFiles({
+      name: "Not an image.jpg", mimeType: "image/jpeg", buffer: Buffer.from("invalid"),
+    });
+    await page.getByText("This image could not be opened. Try another JPG or PNG.").waitFor();
+
     await page.locator("#file-input").setInputFiles({
       name: "New artwork.png",
       mimeType: "image/png",
